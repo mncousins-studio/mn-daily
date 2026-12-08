@@ -1,0 +1,16 @@
+"""Gate: every file in assets/ must be logged with source + license, or the build fails."""
+import json, sys
+from pathlib import Path
+from common import PROVENANCE
+
+ok_licenses = {"CC0", "CC-BY", "own", "generated", "licensed-purchase", "public-domain"}
+log = json.loads(PROVENANCE.read_text(encoding="utf-8")) if PROVENANCE.exists() else {}
+bad = []
+for f in Path("assets").rglob("*"):
+    if f.is_file():
+        e = log.get(str(f))
+        if not e or e.get("license") not in ok_licenses or not e.get("source"):
+            bad.append(str(f))
+if bad:
+    sys.exit("PROVENANCE MISSING for:\n" + "\n".join(bad))
+print("provenance ok")
