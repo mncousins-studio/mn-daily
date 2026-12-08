@@ -38,6 +38,7 @@ jobs:
         env:
           PYTHONPATH: .
           AUTO_PUBLISH: "false"
+          REVIEW_SHARE_WITH: mgedatb@gmail.com
           YT_UPLOAD: ${{ inputs.youtube == 'true' && 'true' || 'false' }}
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           YT_CLIENT_ID: ${{ secrets.YT_CLIENT_ID }}
