@@ -41,6 +41,10 @@ folder = found[0]["id"] if found else drive.files().create(
     body={"name": "MN Daily Review", "mimeType": "application/vnd.google-apps.folder"}, fields="id").execute()["id"]
 for fn in ("final.mp4", "preview.mp4"):
     if (OUT / fn).exists():
-        drive.files().create(body={"name": f"{s['id']}_{fn}", "parents": [folder]},
-                             media_body=MediaFileUpload(str(OUT / fn), resumable=True)).execute()
+        fid = drive.files().create(body={"name": f"{s['id']}_{fn}", "parents": [folder]},
+                                   media_body=MediaFileUpload(str(OUT / fn), resumable=True), fields="id").execute()["id"]
+        share = os.environ.get("REVIEW_SHARE_WITH")  # Majed's own other account, so the preview can be fetched
+        if share:
+            drive.permissions().create(fileId=fid, body={"type": "user", "role": "reader", "emailAddress": share},
+                                       sendNotificationEmail=False).execute()
 print(json.dumps({"video_id": vid, "privacy": privacy, "drive_folder": folder}))
