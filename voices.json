@@ -1,0 +1,7 @@
+{
+  "narrator": {"voice": "Despina", "style": "Calm, warm Saudi colloquial storyteller, novelistic, steady pace, short pauses before decisive lines, clean."},
+  "male_angry": {"voice": "Zubenelgenubi", "style": "Saudi colloquial, angry outburst on the first sentence then cold and firm."},
+  "male_uncle": {"voice": "Algieba", "style": "Saudi colloquial, older uncle, grave and calm."},
+  "male": {"voice": "Algieba", "style": "Saudi colloquial, adult male, natural."},
+  "female": {"voice": "Despina", "style": "Saudi colloquial, adult woman, softer than the narrator."}
+}
