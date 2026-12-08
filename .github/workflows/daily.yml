@@ -1,0 +1,31 @@
+name: daily-long
+on:
+  schedule: [{cron: "0 17 * * *"}]   # 20:00 Riyadh, render; schedule publish is separate
+  workflow_dispatch:
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with: {repository: ${{ secrets.PRIVATE_REPO }}, token: ${{ secrets.PRIVATE_REPO_TOKEN }}, path: private}
+      - run: sudo apt-get update && sudo apt-get install -y ffmpeg fonts-arabic-almarai || true
+      - uses: actions/setup-python@v5
+        with: {python-version: "3.11"}
+      - run: pip install google-api-python-client google-auth
+      - run: python check_provenance.py
+        working-directory: .
+        env: {PYTHONPATH: .}
+      - run: python tts.py && python render.py
+        env: {PYTHONPATH: ., GEMINI_API_KEY: "${{ secrets.GEMINI_API_KEY }}"}
+      - run: python upload.py   # PRIVATE + Drive review copy
+        env:
+          PYTHONPATH: .
+          AUTO_PUBLISH: "false"
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          YT_CLIENT_ID: ${{ secrets.YT_CLIENT_ID }}
+          YT_CLIENT_SECRET: ${{ secrets.YT_CLIENT_SECRET }}
+          YT_REFRESH_TOKEN: ${{ secrets.YT_REFRESH_TOKEN }}
+          DRIVE_REFRESH_TOKEN: ${{ secrets.DRIVE_REFRESH_TOKEN }}
+          DRIVE_FOLDER_ID: ${{ secrets.DRIVE_FOLDER_ID }}
