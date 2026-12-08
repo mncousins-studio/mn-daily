@@ -1,7 +1,7 @@
 """Upload final.mp4 as PRIVATE to YouTube (resumable) and the review copy to Drive.
 Never publishes unless AUTO_PUBLISH=true AND the story has approved_for_public=true.
 Secrets (env, from GitHub secrets): YT_CLIENT_ID, YT_CLIENT_SECRET, YT_REFRESH_TOKEN,
-DRIVE_REFRESH_TOKEN (same client), DRIVE_FOLDER_ID."""
+DRIVE_REFRESH_TOKEN (same client)."""
 import os, json
 from google.oauth2.credentials import Credentials
 from googleapiclient.discovery import build
@@ -31,6 +31,11 @@ vid = resp["id"]
 if (OUT / "thumb.jpg").exists():
     yt.thumbnails().set(videoId=vid, media_body=MediaFileUpload(str(OUT / "thumb.jpg"))).execute()
 drive = build("drive", "v3", credentials=creds(os.environ["DRIVE_REFRESH_TOKEN"]))
-drive.files().create(body={"name": f"{s['id']}.mp4", "parents": [os.environ["DRIVE_FOLDER_ID"]]},
+# drive.file scope: the app can only use folders it created, so find-or-create one.
+q = "name='MN Daily Review' and mimeType='application/vnd.google-apps.folder' and trashed=false"
+found = drive.files().list(q=q, fields="files(id)").execute().get("files", [])
+folder = found[0]["id"] if found else drive.files().create(
+    body={"name": "MN Daily Review", "mimeType": "application/vnd.google-apps.folder"}, fields="id").execute()["id"]
+drive.files().create(body={"name": f"{s['id']}.mp4", "parents": [folder]},
                      media_body=MediaFileUpload(str(OUT / "final.mp4"), resumable=True)).execute()
 print(json.dumps({"video_id": vid, "privacy": body["status"]["privacyStatus"]}))
