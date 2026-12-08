@@ -18,24 +18,29 @@ def creds(refresh):
 
 s = next_story()
 publish = os.environ.get("AUTO_PUBLISH") == "true" and s.get("approved_for_public") is True
-yt = build("youtube", "v3", credentials=creds(os.environ["YT_REFRESH_TOKEN"]))
-body = {"snippet": {"title": s["title"], "description": s["description"], "tags": s.get("tags", []),
-                    "categoryId": "24", "defaultLanguage": "ar"},
-        "status": {"privacyStatus": "public" if publish else "private", "selfDeclaredMadeForKids": False}}
-req = yt.videos().insert(part="snippet,status", body=body,
-                         media_body=MediaFileUpload(str(OUT / "final.mp4"), chunksize=-1, resumable=True))
-resp = None
-while resp is None:
-    _, resp = req.next_chunk()
-vid = resp["id"]
-if (OUT / "thumb.jpg").exists():
-    yt.thumbnails().set(videoId=vid, media_body=MediaFileUpload(str(OUT / "thumb.jpg"))).execute()
+vid, privacy = None, None
+if os.environ.get("YT_UPLOAD") == "true":  # only with an explicit go from Majed
+    yt = build("youtube", "v3", credentials=creds(os.environ["YT_REFRESH_TOKEN"]))
+    body = {"snippet": {"title": s["title"], "description": s["description"], "tags": s.get("tags", []),
+                        "categoryId": "24", "defaultLanguage": "ar"},
+            "status": {"privacyStatus": "public" if publish else "private", "selfDeclaredMadeForKids": False}}
+    req = yt.videos().insert(part="snippet,status", body=body,
+                             media_body=MediaFileUpload(str(OUT / "final.mp4"), chunksize=-1, resumable=True))
+    resp = None
+    while resp is None:
+        _, resp = req.next_chunk()
+    vid = resp["id"]
+    if (OUT / "thumb.jpg").exists():
+        yt.thumbnails().set(videoId=vid, media_body=MediaFileUpload(str(OUT / "thumb.jpg"))).execute()
+    privacy = body["status"]["privacyStatus"]
 drive = build("drive", "v3", credentials=creds(os.environ["DRIVE_REFRESH_TOKEN"]))
 # drive.file scope: the app can only use folders it created, so find-or-create one.
 q = "name='MN Daily Review' and mimeType='application/vnd.google-apps.folder' and trashed=false"
 found = drive.files().list(q=q, fields="files(id)").execute().get("files", [])
 folder = found[0]["id"] if found else drive.files().create(
     body={"name": "MN Daily Review", "mimeType": "application/vnd.google-apps.folder"}, fields="id").execute()["id"]
-drive.files().create(body={"name": f"{s['id']}.mp4", "parents": [folder]},
-                     media_body=MediaFileUpload(str(OUT / "final.mp4"), resumable=True)).execute()
-print(json.dumps({"video_id": vid, "privacy": body["status"]["privacyStatus"]}))
+for fn in ("final.mp4", "preview.mp4"):
+    if (OUT / fn).exists():
+        drive.files().create(body={"name": f"{s['id']}_{fn}", "parents": [folder]},
+                             media_body=MediaFileUpload(str(OUT / fn), resumable=True)).execute()
+print(json.dumps({"video_id": vid, "privacy": privacy, "drive_folder": folder}))
