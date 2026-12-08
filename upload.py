@@ -1,0 +1,36 @@
+"""Upload final.mp4 as PRIVATE to YouTube (resumable) and the review copy to Drive.
+Never publishes unless AUTO_PUBLISH=true AND the story has approved_for_public=true.
+Secrets (env, from GitHub secrets): YT_CLIENT_ID, YT_CLIENT_SECRET, YT_REFRESH_TOKEN,
+DRIVE_REFRESH_TOKEN (same client), DRIVE_FOLDER_ID."""
+import os, json
+from google.oauth2.credentials import Credentials
+from googleapiclient.discovery import build
+from googleapiclient.http import MediaFileUpload
+from common import OUT, next_story
+
+TOKEN_URI = "https://oauth2.googleapis.com/token"
+
+
+def creds(refresh):
+    return Credentials(None, refresh_token=refresh, token_uri=TOKEN_URI,
+                       client_id=os.environ["YT_CLIENT_ID"], client_secret=os.environ["YT_CLIENT_SECRET"])
+
+
+s = next_story()
+publish = os.environ.get("AUTO_PUBLISH") == "true" and s.get("approved_for_public") is True
+yt = build("youtube", "v3", credentials=creds(os.environ["YT_REFRESH_TOKEN"]))
+body = {"snippet": {"title": s["title"], "description": s["description"], "tags": s.get("tags", []),
+                    "categoryId": "24", "defaultLanguage": "ar"},
+        "status": {"privacyStatus": "public" if publish else "private", "selfDeclaredMadeForKids": False}}
+req = yt.videos().insert(part="snippet,status", body=body,
+                         media_body=MediaFileUpload(str(OUT / "final.mp4"), chunksize=-1, resumable=True))
+resp = None
+while resp is None:
+    _, resp = req.next_chunk()
+vid = resp["id"]
+if (OUT / "thumb.jpg").exists():
+    yt.thumbnails().set(videoId=vid, media_body=MediaFileUpload(str(OUT / "thumb.jpg"))).execute()
+drive = build("drive", "v3", credentials=creds(os.environ["DRIVE_REFRESH_TOKEN"]))
+drive.files().create(body={"name": f"{s['id']}.mp4", "parents": [os.environ["DRIVE_FOLDER_ID"]]},
+                     media_body=MediaFileUpload(str(OUT / "final.mp4"), resumable=True)).execute()
+print(json.dumps({"video_id": vid, "privacy": body["status"]["privacyStatus"]}))
