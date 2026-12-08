@@ -1,7 +1,14 @@
 name: daily-long
 on:
-  schedule: [{cron: "0 17 * * *"}]   # 20:00 Riyadh, render; schedule publish is separate
+  # schedule disabled until Majed approves any schedule
   workflow_dispatch:
+    inputs:
+      vertical:
+        description: vertical 9:16
+        default: "true"
+      youtube:
+        description: upload to YouTube (needs Majed go)
+        default: "false"
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -9,23 +16,31 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: actions/checkout@v4
-        with: {repository: ${{ secrets.PRIVATE_REPO }}, token: ${{ secrets.PRIVATE_REPO_TOKEN }}, path: private}
-      - run: sudo apt-get update && sudo apt-get install -y ffmpeg fonts-arabic-almarai || true
+        with:
+          repository: ${{ secrets.PRIVATE_REPO }}
+          token: ${{ secrets.PRIVATE_REPO_TOKEN }}
+          path: private
+      - run: sudo apt-get update && sudo apt-get install -y ffmpeg libraqm0 fonts-noto-core || true
       - uses: actions/setup-python@v5
         with: {python-version: "3.11"}
-      - run: pip install google-api-python-client google-auth
+      - run: pip install google-api-python-client google-auth pillow
+      - run: python setup_assets.py
+        env: {PYTHONPATH: .}
       - run: python check_provenance.py
         working-directory: .
         env: {PYTHONPATH: .}
-      - run: python tts.py && python render.py
-        env: {PYTHONPATH: ., GEMINI_API_KEY: "${{ secrets.GEMINI_API_KEY }}"}
+      - run: python tts.py && python render.py && ffmpeg -y -loglevel error -i out/final.mp4 -vf scale=-2:960 -crf 31 -preset veryfast out/preview.mp4
+        env:
+          VERTICAL: ${{ inputs.vertical == 'true' && '1' || '' }}
+          PYTHONPATH: .
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
       - run: python upload.py   # PRIVATE + Drive review copy
         env:
           PYTHONPATH: .
           AUTO_PUBLISH: "false"
+          YT_UPLOAD: ${{ inputs.youtube == 'true' && 'true' || 'false' }}
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           YT_CLIENT_ID: ${{ secrets.YT_CLIENT_ID }}
           YT_CLIENT_SECRET: ${{ secrets.YT_CLIENT_SECRET }}
           YT_REFRESH_TOKEN: ${{ secrets.YT_REFRESH_TOKEN }}
           DRIVE_REFRESH_TOKEN: ${{ secrets.DRIVE_REFRESH_TOKEN }}
-          DRIVE_FOLDER_ID: ${{ secrets.DRIVE_FOLDER_ID }}
