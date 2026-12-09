@@ -11,6 +11,11 @@ def load_json(p):
     return json.loads(Path(p).read_text(encoding="utf-8"))
 
 
+# approved stamp labels (MN agent STYLE_CASEFILE.md). A = independently documented, B = only source is the family's published account.
+# No label exists for viewer-submitted stories or fiction: they fail the build until Majed decides.
+STAMPS = {"A": "قصة حقيقية", "B": "مستوحاة من رواية منشورة"}
+
+
 def verify_story(s: dict):
     if s.get("source_type") != "original_local":
         return False, "source_type must be original_local"
@@ -20,6 +25,8 @@ def verify_story(s: dict):
         return False, "body too short for 10-15 min"
     if not s.get("real_event_label"):
         return False, "missing real_event_label (قصة حقيقية attribution line)"
+    if s.get("stamp_text") not in STAMPS.values():
+        return False, "stamp_text missing or not an approved label (class A or B); unclassified stories are refused"
     return True, "ok"
 
 
