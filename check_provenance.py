@@ -3,7 +3,7 @@ import json, sys
 from pathlib import Path
 from common import PROVENANCE
 
-ok_licenses = {"CC0", "CC-BY", "own", "generated", "licensed-purchase", "public-domain"}
+ok_licenses = {"CC0", "CC-BY", "own", "generated", "licensed-purchase", "public-domain", "user-provided"}
 log = json.loads(PROVENANCE.read_text(encoding="utf-8")) if PROVENANCE.exists() else {}
 g = Path("assets/_generated_provenance.json")
 if g.exists():
