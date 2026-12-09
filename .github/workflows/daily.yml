@@ -48,6 +48,9 @@ jobs:
         with:
           path: out/tts_cache
           key: tts-${{ hashFiles('private/stories/*.json') }}-${{ github.run_id }}
+      - name: YPP pre-upload compliance check (fails the run on any violation)
+        run: python ypp_check.py
+        env: {PYTHONPATH: .}
       - run: python render.py && ffmpeg -y -loglevel error -i out/final.mp4 -vf scale=-2:960 -crf 31 -preset veryfast out/preview.mp4
         env:
           VERTICAL: ${{ inputs.vertical == 'true' && '1' || '' }}
