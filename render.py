@@ -41,7 +41,7 @@ def build_ass():
             "MarginL,MarginR,MarginV,Encoding\n"
             # Primary = not yet spoken (white), Secondary = spoken (red). \k fills Secondary->Primary,
             # so swap: Primary red, Secondary white and use \kf reversed via colour order below.
-            + ("Style: K,Tajawal Black,60,&H000000FF,&H00101010,&H00CDE6F0,&H00CDE6F0,0,0,0,0,100,100,0,0,3,14,0,2,60,60,%d,1\n\n" % (200 if H > W else 70)
+            + ("Style: K,Tajawal Black,60,&H000000FF,&H00101010,&H00CDE6F0,&H00CDE6F0,0,0,0,0,100,100,0,0,3,14,0,2,60,60,%d,1\n\n" % (150 if H > W else 70)
                if STYLE == "case_file" else
                "Style: K,Almarai,64,&H000000FF,&H00FFFFFF,&H00000000,&H80000000,1,0,0,0,100,100,0,0,1,4,1,2,60,60,70,1\n\n") +
             "[Events]\nFormat: Layer,Start,End,Style,Name,MarginL,MarginR,MarginV,Effect,Text\n")
@@ -157,15 +157,26 @@ def main():
     subprocess.run(["ffmpeg", "-y", "-loglevel", "error", *inputs, "-filter_complex", ";".join(filt),
                     "-map", "[a]", "-c:a", "aac", str(audio)], check=True)
     body = OUT / "body.mp4"
-    stamp = STYLE == "case_file"
-    fc = f"[0:v]ass={OUT/'subs.ass'}:fontsdir=assets/fonts[s]"
-    if stamp:  # red "real story" stamp for the first 3.5 s (label required on every real-event story)
-        fc += f";[1:v]scale=iw*{(W/1920) if H > W else 0.3:.3f}:-1[st];[s][st]overlay=(W-w)/2:{HI + 20}:enable='between(t,0.3,3.8)'[o]"
-    else:
-        fc += ";[s]null[o]"
-    subprocess.run(["ffmpeg", "-y", "-loglevel", "error", "-i", str(video), "-i", "assets/images/stamp_real.png", "-i", str(audio),
-                    "-filter_complex", fc, "-map", "[o]", "-map", "2:a", "-c:v", "libx264", "-preset",
-                    "veryfast", "-crf", "20", "-c:a", "copy", "-shortest", str(body)], check=True)
+    cf = STYLE == "case_file"
+    cta = cf and os.environ.get("CTA_OVERLAY", "1") == "1" and Path("assets/cta_green.mp4").exists()
+    fc = f"[0:v]ass={OUT/'subs.ass'}:fontsdir=assets/fonts[s0]"
+    last = "[s0]"
+    if cf:  # red "real story" stamp for the first 3.5 s (label required on every real-event story)
+        fc += f";[1:v]scale=iw*{(W/1920) if H > W else 0.3:.3f}:-1[st];{last}[st]overlay=(W-w)/2:{HI + 20}:enable='between(t,0.3,3.8)'[s1]"
+        last = "[s1]"
+    inputs = ["-i", str(video), "-i", "assets/images/stamp_real.png", "-i", str(audio)]
+    if cta:  # subscribe/like/bell animation: green keyed out, looped, MUTED (video only), clean zone only
+        cw = 520 if H > W else 360
+        ch = int(cw * 240 / 700)
+        cy = (H - 150 - 110 - 20 - ch) if H > W else (HI + 12)   # always above the caption strip, below the image
+        t0 = 0 if H > W else 3.9                                  # landscape: wait until the stamp has gone
+        inputs += ["-stream_loop", "-1", "-i", "assets/cta_green.mp4"]
+        fc += (f";[3:v]chromakey=0x0dff00:0.22:0.08,despill=type=green,scale={cw}:{ch},format=yuva420p[cta];"
+               f"{last}[cta]overlay=(W-w)/2:{cy}:enable='gte(t,{t0})':shortest=0[s2]")
+        last = "[s2]"
+    fc += f";{last}null[o]"
+    subprocess.run(["ffmpeg", "-y", "-loglevel", "error", *inputs, "-filter_complex", fc, "-map", "[o]", "-map", "2:a",
+                    "-c:v", "libx264", "-preset", "veryfast", "-crf", "20", "-c:a", "copy", "-shortest", str(body)], check=True)
     final = OUT / "final.mp4"
     subprocess.run(["ffmpeg", "-y", "-loglevel", "error", "-i", str(ASSETS / "intro.mp4"), "-i", str(body),
                     "-i", str(ASSETS / "outro.mp4"), "-filter_complex",
