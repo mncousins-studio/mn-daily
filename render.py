@@ -9,6 +9,7 @@ W, H, FPS = (1080, 1920, 30) if os.environ.get("VERTICAL") else (1920, 1080, 30)
 STYLE = os.environ.get("STYLE", "case_file")  # case_file | classic
 # case_file rules (Majed): images stay fully clear (text never covers an image), no transition SFX.
 # The image sits in the top zone HI; stamp and subtitle strips live in the clean paper zone below it.
+STORY_SFX = {"door_knock", "footsteps", "thud"}  # allowlist: only story sounds play; every caption/text/UI tick is dropped
 UI_SFX = {"whoosh", "swoosh", "stamp", "pop", "ding", "transition", "text"}  # tonal UI sounds: banned in every style
 HI = int(H * (0.62 if H > W else 0.70))
 tl = load_json(OUT / "timeline.json")
@@ -173,7 +174,7 @@ def main():
         inputs += ["-i", str(OUT / "audio" / f"{ln['i']:04d}.wav")]
         ms = int(ln["start"] * 1000)
         filt.append(f"[{k}:a]adelay={ms}|{ms}[n{k}]"); mix.append(f"[n{k}]"); k += 1
-        if ln.get("sfx") and ln["sfx"] not in UI_SFX:  # story SFX stay; caption/transition sounds never play
+        if ln.get("sfx") in STORY_SFX:  # story SFX stay; caption/transition sounds never play
             inputs += ["-i", f"assets/sfx/{ln['sfx']}.wav"]
             filt.append(f"[{k}:a]adelay={ms}|{ms},volume=0.6[n{k}]"); mix.append(f"[n{k}]"); k += 1
     inputs += ["-stream_loop", "-1", "-i", str(ASSETS / "ambience.wav")]
