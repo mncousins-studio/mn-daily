@@ -34,11 +34,36 @@ def speech_bounds(path, total):
     return onset, max(end, onset + 0.2)
 
 
+def build_stamp(text):
+    """Red stamp for this story's classification, one short line, auto-sized so it always fits (never clipped)."""
+    from PIL import Image, ImageDraw, ImageFont
+    fpth = "assets/fonts/Tajawal-Black.ttf"
+    limit = 1700 if H > W else 5200
+    size = 120
+    while True:
+        f = ImageFont.truetype(fpth, size, layout_engine=ImageFont.Layout.RAQM)
+        x0, y0, x1, y1 = ImageDraw.Draw(Image.new("RGB", (10, 10))).textbbox((0, 0), text, font=f, language="ar")
+        pad = size // 3
+        if (x1 - x0) + 2 * pad + 20 <= limit or size <= 40:
+            break
+        size -= 6
+    tw, th = x1 - x0, y1 - y0
+    bw, bh = tw + 2 * pad, th + 2 * pad
+    st = Image.new("RGBA", (bw + 20, bh + 20), (0, 0, 0, 0)); d = ImageDraw.Draw(st)
+    d.rectangle((6, 6, bw + 14, bh + 14), outline=(205, 45, 30, 255), width=10)
+    d.text((10 + pad - x0, 10 + pad - y0), text, font=f, fill=(205, 45, 30, 255), language="ar")
+    p = OUT / "stamp.png"
+    st.rotate(6, expand=True, resample=Image.BICUBIC).save(p)
+    return str(p)
+
+
 def build_ass():
     head = (f"[Script Info]\nScriptType: v4.00+\nPlayResX: {W}\nPlayResY: {H}\n\n[V4+ Styles]\n"
             "Format: Name,Fontname,Fontsize,PrimaryColour,SecondaryColour,OutlineColour,BackColour,Bold,"
             "Italic,Underline,StrikeOut,ScaleX,ScaleY,Spacing,Angle,BorderStyle,Outline,Shadow,Alignment,"
             "MarginL,MarginR,MarginV,Encoding\n"
+            + ("Style: A,Tajawal Black,%d,&H00101010,&H00101010,&H00CDE6F0,&H00CDE6F0,0,0,0,0,100,100,0,0,3,8,0,2,60,60,%d,1\n" % ((34, 55) if H > W else (24, 14))
+               if STYLE == "case_file" else "")
             # Primary = not yet spoken (white), Secondary = spoken (red). \k fills Secondary->Primary,
             # so swap: Primary red, Secondary white and use \kf reversed via colour order below.
             + ("Style: K,Tajawal Black,60,&H000000FF,&H00101010,&H00CDE6F0,&H00CDE6F0,0,0,0,0,100,100,0,0,3,14,0,2,60,60,%d,1\n\n" % (150 if H > W else 70)
@@ -76,6 +101,8 @@ def build_ass():
                 if t < tl["total"] - 0.3:
                     ev.append(f"Dialogue: 0,{ass_time(t)},{ass_time(min(t + dur_w, tl['total'] - 0.3))},K,,0,0,0,,{txt}")
                 t += dur_w; wi += 1
+    if STYLE == "case_file":  # attribution strip: always on for the whole body, separate from the stamp
+        ev.append(f"Dialogue: 0,{ass_time(0)},{ass_time(tl['total'] - 0.3)},A,,0,0,0,,بحسب روايتهم")
     (OUT / "subs.ass").write_text(head + "\n".join(ev), encoding="utf-8")
 
 
@@ -165,7 +192,7 @@ def main():
     if cf:  # red "real story" stamp for the first 3.5 s (label required on every real-event story)
         fc += f";[1:v]scale=iw*{(W/1920) if H > W else 0.3:.3f}:-1[st];{last}[st]overlay=(W-w)/2:{HI + 20}:enable='between(t,0.3,3.8)'[s1]"
         last = "[s1]"
-    inputs = ["-i", str(video), "-i", "assets/images/stamp_real.png", "-i", str(audio)]
+    inputs = ["-i", str(video), "-i", build_stamp(tl["stamp_text"]) if cf else "assets/images/stamp_real.png", "-i", str(audio)]
     if cta:  # subscribe/like/bell animation: green keyed out, looped, MUTED (video only), clean zone only
         cw = 520 if H > W else 360
         ch = int(cw * 240 / 700)
