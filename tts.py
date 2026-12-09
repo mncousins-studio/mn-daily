@@ -13,7 +13,7 @@ from common import OUT, next_story, load_json
 
 MODELS = [m.strip() for m in os.environ.get("GEMINI_TTS_MODELS", "gemini-2.5-flash-preview-tts").split(",") if m.strip()]
 KEY = os.environ["GEMINI_API_KEY"]
-BATCH_CHARS = int(os.environ.get("TTS_BATCH_CHARS", "700"))
+BATCH_CHARS = int(os.environ.get("TTS_BATCH_CHARS", "1800"))
 RATE = 24000
 
 
@@ -37,8 +37,8 @@ def synth(text, v):
             try:
                 return call(m, text, v)
             except urllib.error.HTTPError as e:
-                msg = e.read()[:300]
-                print("tts", m, "HTTP", e.code, msg, file=sys.stderr)
+                msg = e.read()[:1500].decode("utf8", "replace")
+                print("tts", m, "HTTP", e.code, " ".join(re.findall(r'"(?:quotaMetric|quotaId|retryDelay|model)": "[^"]+"', msg)) or msg[:200], file=sys.stderr)
                 if e.code == 429:
                     exhausted.add(m)
                 else:
@@ -68,24 +68,27 @@ def silences(path):
 
 
 def split_batch(pcm, texts, tmp):
-    """Cut batch audio into len(texts) segments at the longest inner silences. None if it does not look right."""
+    """Cut batch audio into len(texts) segments. Each boundary is snapped to the silence nearest to where the
+    text share says it should be (a pause inside a sentence can be as long as the gap between lines, so
+    'longest silences' alone is unreliable). No re-roll is ever needed: re-rolls burn free-tier requests."""
     total = len(pcm) / 2 / RATE
     n = len(texts)
     if n == 1:
         return [pcm]
     write_wav(tmp, pcm)
-    inner = [(a, b) for a, b in silences(tmp) if a > 0.4 and b < total - 0.1 and b > a]
-    if len(inner) < n - 1:
-        return None
-    cuts = sorted(sorted(inner, key=lambda x: x[1] - x[0], reverse=True)[:n - 1])
-    pts = [0.0] + [(a + b) / 2 for a, b in cuts] + [total]
-    segs = [pcm[int(pts[i] * RATE) * 2:int(pts[i + 1] * RATE) * 2] for i in range(n)]
-    chars = [len(t) for t in texts]
-    for i, sg in enumerate(segs):  # duration share must roughly follow text share
-        share = (len(sg) / 2 / RATE) / total
-        if not (0.35 <= share / (chars[i] / sum(chars)) <= 2.6):
-            return None
-    return segs
+    sil = [((a + b) / 2, b - a) for a, b in silences(tmp) if a > 0.3 and b < total - 0.1 and b > a]
+    chars = [max(1, len(x)) for x in texts]; tot = sum(chars)
+    tol = max(2.0, 0.10 * total / max(1, n) * 3)
+    pts, cum, last = [0.0], 0, 0.0
+    for k in range(n - 1):
+        cum += chars[k]
+        e = total * cum / tot
+        cand = [(m, d) for m, d in sil if m > last + 0.3 and abs(m - e) <= tol]
+        # prefer long silences close to the expected position
+        m = max(cand, key=lambda x: x[1] - 0.6 * abs(x[0] - e))[0] if cand else e
+        pts.append(m); last = m
+    pts.append(total)
+    return [pcm[int(pts[i] * RATE) * 2:int(pts[i + 1] * RATE) * 2] for i in range(n)]
 
 
 def split_by_chars(pcm, texts):
@@ -139,4 +142,5 @@ def main():
     print("audio total sec", round(t, 1), "requests", len(batches))
 
 
-main()
+if __name__ == "__main__":
+    main()
