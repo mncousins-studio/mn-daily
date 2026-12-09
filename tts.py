@@ -7,7 +7,7 @@
    then waits and retries; if every model is out of quota the run stops with a clear message.
  - A batch whose split does not look right (segment lengths vs text lengths) is re-rolled, then falls back to
    splitting by character share."""
-import base64, json, os, re, subprocess, sys, time, urllib.error, urllib.request, wave
+import base64, hashlib, json, os, re, subprocess, sys, time, urllib.error, urllib.request, wave
 from pathlib import Path
 from common import OUT, next_story, load_json
 
@@ -15,6 +15,9 @@ MODELS = [m.strip() for m in os.environ.get("GEMINI_TTS_MODELS", "gemini-2.5-fla
 KEY = os.environ["GEMINI_API_KEY"]
 BATCH_CHARS = int(os.environ.get("TTS_BATCH_CHARS", "1800"))
 RATE = 24000
+CACHE = Path(os.environ.get("TTS_CACHE", "out/tts_cache"))   # restored by the workflow cache: a failed render never re-spends quota
+MAX_REQ = int(os.environ.get("TTS_MAX_REQUESTS", "8"))      # hard budget per run so a failing run cannot burn the day
+REQS = [0]
 
 
 def call(model, text, v):
@@ -28,6 +31,9 @@ def call(model, text, v):
 
 
 def synth(text, v):
+    REQS[0] += 1
+    if REQS[0] > MAX_REQ:
+        sys.exit(f"TTS request budget ({MAX_REQ}) for this run reached; stopping to protect the free daily quota")
     """Returns PCM bytes. Rotates models on 429, waits once for the per-minute window, then gives up loudly."""
     exhausted = set()
     for attempt in range(6):
@@ -121,7 +127,12 @@ def main():
                   "second between lines. Read only the text, add nothing:\n\n" + "\n\n".join(texts))
         segs = None
         for roll in range(3):
-            pcm = synth(prompt, v)
+            ck = CACHE / (hashlib.sha1((v["voice"] + prompt).encode("utf8")).hexdigest() + ".pcm")
+            if ck.exists():
+                pcm = ck.read_bytes(); print("tts cache hit", ck.name[:8])
+            else:
+                pcm = synth(prompt, v)
+                CACHE.mkdir(parents=True, exist_ok=True); ck.write_bytes(pcm)
             segs = split_batch(pcm, texts, d / "_tmp.wav")
             if segs:
                 break
