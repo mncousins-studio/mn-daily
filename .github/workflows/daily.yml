@@ -50,3 +50,11 @@ jobs:
           YT_CLIENT_SECRET: ${{ secrets.YT_CLIENT_SECRET }}
           YT_REFRESH_TOKEN: ${{ secrets.YT_REFRESH_TOKEN }}
           DRIVE_REFRESH_TOKEN: ${{ secrets.DRIVE_REFRESH_TOKEN }}
+      - name: guard selftest (YT_UPLOAD=true must be refused; no credentials are passed, so nothing can be uploaded)
+        if: ${{ inputs.youtube != 'true' && inputs.review_clip != 'false' }}
+        run: |
+          set +e
+          env -i PATH="$PATH" PYTHONPATH=. YT_UPLOAD=true python upload.py > guard.txt 2>&1
+          rc=$?
+          tail -3 guard.txt
+          if [ "$rc" -ne 0 ] && grep -q "REFUSED: build contains a user-provided" guard.txt; then echo "GUARD OK: live upload refused (exit $rc)"; else echo "GUARD FAILED"; exit 1; fi
