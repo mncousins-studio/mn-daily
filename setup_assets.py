@@ -31,6 +31,18 @@ rebuild("intro.mp4"); rebuild("logo.png")
 if os.environ.get("CTA_REVIEW_CLIP", "1") == "1":  # review copies only; never in a build meant for YouTube
     rebuild("cta_green.mp4", "user-provided", "Subscribe/Like/Bell green-screen clip chosen and provided by Majed (owner); third-party origin not independently verified; video only, audio never used")
 
+# story images (AI-generated internally for MN Cousins), stored privately as base64 chunks + MANIFEST.json (sha256, provenance)
+SD = Path("private/assets/story")
+if (SD / "MANIFEST.json").exists():
+    (A / "story").mkdir(exist_ok=True)
+    for nm, m in json.loads((SD / "MANIFEST.json").read_text(encoding="utf-8")).items():
+        parts = sorted(SD.glob(nm + ".b64.*"))
+        raw = base64.b64decode("".join(p.read_text().strip() for p in parts))
+        if not parts or hashlib.sha256(raw).hexdigest() != m["sha256"]:
+            sys.exit(f"story image {nm}: missing chunks or sha256 mismatch")
+        (A / "story" / nm).write_bytes(raw)
+        prov[f"assets/story/{nm}"] = {"license": "generated", "source": m["source"]}
+
 # OFL font (Tajawal Black, chosen by Majed for the case_file style)
 fp = A / "fonts" / "Tajawal-Black.ttf"
 urllib.request.urlretrieve("https://raw.githubusercontent.com/google/fonts/main/ofl/tajawal/Tajawal-Black.ttf", fp)
