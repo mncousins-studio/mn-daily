@@ -16,6 +16,15 @@ DIMS = {
     "transition_shift": [0, 1, 2, 3, 4, 5, 6, 7],
     "transition_dir": ["fwd", "rev"],
 }
+# Narrator voice + delivery rotate per video (Majed, Dec 9: varied TTS voices and delivery styles on all channels).
+# All are Gemini prebuilt voices on the same free TTS model. A video's voice and style differ from the previous video's.
+NARRATOR_VOICES = ["Despina", "Kore", "Aoede", "Sulafat", "Algieba", "Charon", "Orus", "Iapetus"]
+NARRATOR_STYLES = [
+    "Calm, warm Saudi colloquial storyteller, novelistic, steady pace, short pauses before decisive lines, clean.",
+    "Saudi colloquial, hushed and tense like a late-night case file, slower pace, deliberate pauses, clean.",
+    "Saudi colloquial, conversational and lively, a friend telling a story, medium-fast pace, natural emphasis, clean.",
+    "Saudi colloquial, grave documentary narrator, measured and serious, even tone, clear pauses at facts, clean.",
+]
 SENSITIVE = ["جثة", "دماء", "ذبح", "اغتصاب", "انتحار", "تعذيب", "قتل"]  # advertiser-friendly review, WARN only
 
 
@@ -47,9 +56,12 @@ def plan_variation(s, hist):
     prev = [h["variation"] for h in hist if isinstance(h.get("variation"), dict)]
     last = prev[-1] if prev else {}
     rnd = random.Random(int(hashlib.sha1(s["id"].encode()).hexdigest(), 16))
-    for _ in range(200):
+    for _ in range(300):
         v = {k: rnd.choice(opts) for k, opts in DIMS.items()}
-        if sum(v[k] != last.get(k) for k in DIMS) >= (3 if last else 0) and v["zoom"] != last.get("zoom"):
+        v["narrator_voice"] = rnd.choice(NARRATOR_VOICES)
+        v["narrator_style"] = rnd.choice(NARRATOR_STYLES)
+        if (sum(v[k] != last.get(k) for k in DIMS) >= (3 if last else 0) and v["zoom"] != last.get("zoom")
+                and v["narrator_voice"] != last.get("narrator_voice") and v["narrator_style"] != last.get("narrator_style")):
             return v
     return v
 
@@ -95,7 +107,7 @@ def main():
     chk("no_unverified_assets", "user-provided" not in prov and not Path("assets/cta_green.mp4").exists(),
         "publishable build must not contain the review-only TikTok clip", warn=True)
     # 5. scene variety inside the video (no single image carrying the video)
-    imgs = [l.get("image") for l in load_json(OUT / "timeline.json")["lines"]] if (OUT / "timeline.json").exists() else []
+    imgs = [l.get("image") for l in s.get("lines", [])]
     if imgs:
         distinct = len({i for i in imgs if i})
         chk("visual_variety", distinct >= 8, f"{distinct} distinct images")
@@ -107,7 +119,8 @@ def main():
     OUT.mkdir(exist_ok=True)
     (OUT / "variation.json").write_text(json.dumps(v), encoding="utf-8")
     prev = [h.get("variation") for h in hist if isinstance(h.get("variation"), dict)]
-    chk("variation_differs_from_previous", not prev or sum(v[k] != prev[-1].get(k) for k in DIMS) >= 3, json.dumps(v))
+    chk("variation_differs_from_previous", not prev or sum(v[k] != prev[-1].get(k) for k in DIMS) >= 3
+        and v["narrator_voice"] != prev[-1].get("narrator_voice") and v["narrator_style"] != prev[-1].get("narrator_style"), json.dumps(v))
     report = {"story_id": s["id"], "passed": not fails, "fails": fails, "warnings": warns, "variation": v, "checks": res,
               "needs_human_review": ["thumbnail/title not misleading", "framing of violent events is non-graphic", "no real person is identified"]}
     (OUT / "ypp_report.json").write_text(json.dumps(report, ensure_ascii=False, indent=1), encoding="utf-8")
