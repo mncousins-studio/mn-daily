@@ -7,7 +7,8 @@ from pathlib import Path
 A = Path("assets"); (A / "fonts").mkdir(parents=True, exist_ok=True); (A / "sfx").mkdir(exist_ok=True); (A / "images").mkdir(exist_ok=True)
 B64 = Path("private/assets/b64")
 SHA = {"intro.mp4": "37af2241647e6ab914ca3497fdb899aa49bc7e0bf757444e38c00ca719a38c39",
-       "logo.png": "6018817b8579b5b4d23a9fd877c75dfe191ffee234a40770339b2359f8414810"}
+       "logo.png": "6018817b8579b5b4d23a9fd877c75dfe191ffee234a40770339b2359f8414810",
+       "cta_green.mp4": "cb1ea03490c4ae71002e910039318c463fd7a952d129a1a6df296bf70c6b47c8"}
 prov = {}
 
 
@@ -15,7 +16,7 @@ def ff(*a):
     subprocess.run(["ffmpeg", "-y", "-loglevel", "error", *a], check=True)
 
 
-def rebuild(name):
+def rebuild(name, lic="own", src="MN Cousins original, Atbsukr Drive (owner Majed), sha256 verified"):
     parts = sorted(B64.glob(name + ".b64*"))
     if not parts:
         sys.exit(f"missing chunks for {name}")
@@ -23,10 +24,11 @@ def rebuild(name):
     if hashlib.sha256(raw).hexdigest() != SHA[name]:
         sys.exit(f"sha256 mismatch for {name}")
     (A / name).write_bytes(raw)
-    prov[f"assets/{name}"] = {"license": "own", "source": "MN Cousins original, Atbsukr Drive (owner Majed), sha256 verified"}
+    prov[f"assets/{name}"] = {"license": lic, "source": src}
 
 
 rebuild("intro.mp4"); rebuild("logo.png")
+rebuild("cta_green.mp4", "user-provided", "Subscribe/Like/Bell green-screen clip chosen and provided by Majed (owner); third-party origin not independently verified; video only, audio never used")
 
 # OFL font (Tajawal Black, chosen by Majed for the case_file style)
 fp = A / "fonts" / "Tajawal-Black.ttf"
