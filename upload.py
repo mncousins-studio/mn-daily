@@ -2,7 +2,7 @@
 Never publishes unless AUTO_PUBLISH=true AND the story has approved_for_public=true.
 Secrets (env, from GitHub secrets): YT_CLIENT_ID, YT_CLIENT_SECRET, YT_REFRESH_TOKEN,
 DRIVE_REFRESH_TOKEN (same client)."""
-import os, json
+import os, json, sys
 from google.oauth2.credentials import Credentials
 from googleapiclient.discovery import build
 from googleapiclient.http import MediaFileUpload
@@ -20,6 +20,10 @@ s = next_story()
 publish = os.environ.get("AUTO_PUBLISH") == "true" and s.get("approved_for_public") is True
 vid, privacy = None, None
 if os.environ.get("YT_UPLOAD") == "true":  # only with an explicit go from Majed
+    import glob
+    for pf in glob.glob("assets/_generated_provenance.json") + glob.glob("assets/*provenance*.json"):
+        if "user-provided" in open(pf).read() or os.path.exists("assets/cta_green.mp4"):
+            sys.exit("REFUSED: build contains a user-provided (publication-unverified) asset; YouTube upload blocked")
     yt = build("youtube", "v3", credentials=creds(os.environ["YT_REFRESH_TOKEN"]))
     body = {"snippet": {"title": s["title"], "description": s["description"], "tags": s.get("tags", []),
                         "categoryId": "24", "defaultLanguage": "ar"},
