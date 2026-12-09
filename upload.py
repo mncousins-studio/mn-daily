@@ -24,6 +24,9 @@ if os.environ.get("YT_UPLOAD") == "true":  # only with an explicit go from Majed
     for pf in glob.glob("assets/_generated_provenance.json") + glob.glob("assets/*provenance*.json"):
         if "user-provided" in open(pf).read() or os.path.exists("assets/cta_green.mp4"):
             sys.exit("REFUSED: build contains a user-provided (publication-unverified) asset; YouTube upload blocked")
+    rp = OUT / "ypp_report.json"
+    if not rp.exists() or not json.loads(rp.read_text()).get("passed") or json.loads(rp.read_text()).get("story_id") != s["id"]:
+        sys.exit("REFUSED: YPP pre-upload compliance report missing or failed for this story")
     yt = build("youtube", "v3", credentials=creds(os.environ["YT_REFRESH_TOKEN"]))
     body = {"snippet": {"title": s["title"], "description": s["description"], "tags": s.get("tags", []),
                         "categoryId": "24", "defaultLanguage": "ar"},
