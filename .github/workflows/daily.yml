@@ -9,6 +9,9 @@ on:
       youtube:
         description: upload to YouTube (needs Majed go)
         default: "false"
+      review_clip:
+        description: include the user-provided TikTok subscribe clip (review copies only; set false to test the publishable build)
+        default: "true"
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -27,7 +30,7 @@ jobs:
       - run: python setup_assets.py
         env:
           PYTHONPATH: .
-          CTA_REVIEW_CLIP: ${{ inputs.youtube == 'true' && '0' || '1' }}
+          CTA_REVIEW_CLIP: ${{ (inputs.youtube == 'true' || inputs.review_clip == 'false') && '0' || '1' }}
       - run: python check_provenance.py
         working-directory: .
         env: {PYTHONPATH: .}
