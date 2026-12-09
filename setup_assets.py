@@ -66,6 +66,8 @@ ff("-f", "lavfi", "-i", "color=c=0x141414:s=1920x1080:d=4:r=30", "-i", str(A / "
 prov["assets/outro.mp4"] = {"license": "generated", "source": "built from the channel logo (own) by setup_assets.py"}
 for nm, expr in {"whoosh": "anoisesrc=d=0.8:c=pink:r=24000,afade=t=in:d=0.4,afade=t=out:st=0.4:d=0.4",
                  "thud": "sine=f=60:d=0.6,afade=t=out:st=0.05:d=0.5",
+                 "door_knock": "sine=f=95:d=0.9,tremolo=f=5:d=1,afade=t=out:st=0.5:d=0.4,lowpass=f=300",
+                 "footsteps": "anoisesrc=d=2:c=brown:r=24000,lowpass=f=250,tremolo=f=2:d=1",
                  "stamp": "anoisesrc=d=0.3:c=brown:r=24000,afade=t=out:st=0.05:d=0.25"}.items():
     ff("-f", "lavfi", "-i", expr, "-ar", "24000", str(A / "sfx" / f"{nm}.wav"))
     prov[f"assets/sfx/{nm}.wav"] = {"license": "generated", "source": "ffmpeg lavfi synth"}
