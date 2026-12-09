@@ -25,7 +25,9 @@ jobs:
         with: {python-version: "3.11"}
       - run: pip install google-api-python-client google-auth pillow
       - run: python setup_assets.py
-        env: {PYTHONPATH: .}
+        env:
+          PYTHONPATH: .
+          CTA_REVIEW_CLIP: ${{ inputs.youtube == 'true' && '0' || '1' }}
       - run: python check_provenance.py
         working-directory: .
         env: {PYTHONPATH: .}
