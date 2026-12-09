@@ -115,9 +115,12 @@ def segment_clip(i, ln, extra=0.0):
     frames = int(d * FPS)
     paper = "assets/images/paper_v.jpg" if H > W else "assets/images/default.jpg"
     if STYLE == "case_file" and img:
-        z = f"zoompan=z='min(zoom+0.0006,1.15)':d={frames}:s={W}x{HI}:fps={FPS}"
+        # landscape: the whole 16:9 picture is shown (never cropped), centred in the image zone on the paper
+        fw = (int(HI * 16 / 9) // 2 * 2) if H <= W else W
+        zx = (W - fw) // 2
+        z = f"zoompan=z='min(zoom+0.0006,1.15)':d={frames}:s={fw}x{HI}:fps={FPS}"
         subprocess.run(["ffmpeg", "-y", "-loglevel", "error", "-loop", "1", "-i", paper, "-i", img, "-filter_complex",
-                        f"[0:v]scale={W}:{H},setsar=1,fps={FPS}[p];[1:v]scale=2400:-1,{z},setsar=1[z];[p][z]overlay=0:0,format=yuv420p",
+                        f"[0:v]scale={W}:{H},setsar=1,fps={FPS}[p];[1:v]scale=2400:-1,{z},setsar=1[z];[p][z]overlay={zx}:0,format=yuv420p",
                         "-t", str(d), "-an", str(out)], check=True)
         return out
     img = img or paper
@@ -144,10 +147,10 @@ def main():
     scene_files, scene_len, scene_tr = [], [], []
     for sk, idxs in enumerate(scenes):
         last = sk == len(scenes) - 1
-        clips = []
-        for n, i in enumerate(idxs):
-            ln = tl["lines"][i]
-            clips.append(segment_clip(i, ln, extra=(T if (n == len(idxs) - 1 and not last) else 0.0)))
+        # one continuous clip per scene (the picture keeps one slow zoom while several lines are spoken)
+        first = tl["lines"][idxs[0]]
+        whole = {"image": first.get("image"), "dur": sum(tl["lines"][i]["dur"] + tl["lines"][i]["pause"] for i in idxs), "pause": 0}
+        clips = [segment_clip(idxs[0], whole, extra=(0.0 if last else T))]
         lst = OUT / f"scene{sk}.txt"
         lst.write_text("".join(f"file '{c.resolve()}'\n" for c in clips))
         sf = OUT / f"scene{sk}.mp4"
