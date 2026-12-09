@@ -1,7 +1,7 @@
 """Build assets/ for a run. Binary originals come from the private repo as base64 chunks
 (private/assets/b64) and are sha256-verified. Everything else is generated here or is an OFL font.
 Writes assets/_generated_provenance.json, merged by check_provenance.py."""
-import base64, hashlib, json, subprocess, sys, urllib.request
+import base64, hashlib, json, os, subprocess, sys, urllib.request
 from pathlib import Path
 
 A = Path("assets"); (A / "fonts").mkdir(parents=True, exist_ok=True); (A / "sfx").mkdir(exist_ok=True); (A / "images").mkdir(exist_ok=True)
@@ -28,12 +28,15 @@ def rebuild(name, lic="own", src="MN Cousins original, Atbsukr Drive (owner Maje
 
 
 rebuild("intro.mp4"); rebuild("logo.png")
-rebuild("cta_green.mp4", "user-provided", "Subscribe/Like/Bell green-screen clip chosen and provided by Majed (owner); third-party origin not independently verified; video only, audio never used")
+if os.environ.get("CTA_REVIEW_CLIP", "1") == "1":  # review copies only; never in a build meant for YouTube
+    rebuild("cta_green.mp4", "user-provided", "Subscribe/Like/Bell green-screen clip chosen and provided by Majed (owner); third-party origin not independently verified; video only, audio never used")
 
 # OFL font (Tajawal Black, chosen by Majed for the case_file style)
 fp = A / "fonts" / "Tajawal-Black.ttf"
 urllib.request.urlretrieve("https://raw.githubusercontent.com/google/fonts/main/ofl/tajawal/Tajawal-Black.ttf", fp)
 prov[str(fp)] = {"license": "CC0", "source": "Tajawal Black, SIL OFL 1.1, github.com/google/fonts/ofl/tajawal (free for commercial use)"}
+subprocess.run([sys.executable, "make_cta.py", str(fp)], check=True)
+prov["assets/cta_original.mov"] = {"license": "generated", "source": "drawn by make_cta.py (PIL), original Subscribe/Like/Bell animation"}
 
 # paper background (generated)
 from PIL import Image, ImageChops, ImageDraw, ImageFilter
