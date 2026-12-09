@@ -158,7 +158,8 @@ def main():
                     "-map", "[a]", "-c:a", "aac", str(audio)], check=True)
     body = OUT / "body.mp4"
     cf = STYLE == "case_file"
-    cta = cf and os.environ.get("CTA_OVERLAY", "1") == "1" and Path("assets/cta_green.mp4").exists()
+    cta_file = next((p for p in ("assets/cta_green.mp4", "assets/cta_original.mov") if Path(p).exists()), None)  # green clip = review copies only
+    cta = cf and os.environ.get("CTA_OVERLAY", "1") == "1" and cta_file is not None
     fc = f"[0:v]ass={OUT/'subs.ass'}:fontsdir=assets/fonts[s0]"
     last = "[s0]"
     if cf:  # red "real story" stamp for the first 3.5 s (label required on every real-event story)
@@ -170,8 +171,8 @@ def main():
         ch = int(cw * 240 / 700)
         cy = (H - 150 - 110 - 20 - ch) if H > W else (HI + 12)   # always above the caption strip, below the image
         t0 = 0 if H > W else 3.9                                  # landscape: wait until the stamp has gone
-        inputs += ["-stream_loop", "-1", "-i", "assets/cta_green.mp4"]
-        fc += (f";[3:v]chromakey=0x0dff00:0.22:0.08,despill=type=green,scale={cw}:{ch},format=yuva420p[cta];"
+        inputs += ["-stream_loop", "-1", "-i", cta_file]
+        fc += (f";[3:v]{'chromakey=0x0dff00:0.22:0.08,despill=type=green,' if cta_file.endswith('.mp4') else ''}scale={cw}:{ch},format=yuva420p[cta];"
                f"{last}[cta]overlay=(W-w)/2:{cy}:enable='gte(t,{t0})':shortest=0[s2]")
         last = "[s2]"
     fc += f";{last}null[o]"
