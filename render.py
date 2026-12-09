@@ -97,7 +97,7 @@ def build_ass():
                 # so the newest word comes first (leftmost), then the earlier words.
                 # progressive reveal: only words already spoken are shown (newest word red, at the left end)
                 runs = [(c[j], rd), (" ".join(c[:j]), dk)]
-                txt = " ".join(f"{col}{s}" for s, col in runs if s)
+                txt = " ".join(f"{col}\u202b{s}\u202c" for s, col in runs if s)  # RLE..PDF keeps trailing punctuation (، .) on the correct side of each Arabic run
                 # captions are burned into the body only (the end card is appended after) and always cleared 0.3 s early
                 if t < tl["total"] - 0.3:
                     ev.append(f"Dialogue: 0,{ass_time(t)},{ass_time(min(t + dur_w, tl['total'] - 0.3))},K,,0,0,0,,{txt}")
@@ -199,8 +199,12 @@ def main():
         ch = int(cw * 240 / 700)
         cy = (H - 150 - 110 - 20 - ch) if H > W else (HI + 12)   # always above the caption strip, below the image
         t0 = 0 if H > W else 3.9                                  # landscape: wait until the stamp has gone
-        inputs += ["-stream_loop", "-1", "-i", cta_file]
-        fc += (f";[3:v]{'chromakey=0x0dff00:0.22:0.08,despill=type=green,' if cta_file.endswith('.mp4') else ''}scale={cw}:{ch},format=yuva420p[cta];"
+        green = cta_file.endswith(".mp4")
+        key = (f"trim=end_frame=250,setpts=PTS-STARTPTS,loop=loop={int(tl['total'] // 8.4) + 2}:size=250:start=0,"
+               "chromakey=0x0dff00:0.22:0.08,despill=type=green,") if green else ""
+        # TikTok clip: its widget shrinks away after ~8.5 s, so loop only the first 250 frames (8.4 s) with the loop filter
+        inputs += (["-i", cta_file] if green else ["-stream_loop", "-1", "-i", cta_file])
+        fc += (f";[3:v]{key}scale={cw}:{ch},format=yuva420p[cta];"
                f"{last}[cta]overlay=(W-w)/2:{cy}:enable='gte(t,{t0})':shortest=0[s2]")
         last = "[s2]"
     fc += f";{last}null[o]"
