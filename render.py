@@ -7,6 +7,10 @@ from common import OUT, load_json
 import os
 W, H, FPS = (1080, 1920, 30) if os.environ.get("VERTICAL") else (1920, 1080, 30)
 STYLE = os.environ.get("STYLE", "case_file")  # case_file | classic
+# case_file rules (Majed): images stay fully clear (text never covers an image), no transition SFX.
+# The image sits in the top zone HI; stamp and subtitle strips live in the clean paper zone below it.
+UI_SFX = {"whoosh", "swoosh", "stamp", "pop", "ding", "transition", "text"}  # tonal UI sounds: banned in every style
+HI = int(H * (0.62 if H > W else 0.70))
 tl = load_json(OUT / "timeline.json")
 ASSETS = Path("assets")  # intro.mp4, outro.mp4, ambience.wav (all listed in provenance)
 
@@ -16,6 +20,20 @@ def ass_time(t):
     return f"{h}:{m:02d}:{s:05.2f}"
 
 
+def speech_bounds(path, total):
+    """(onset, end) of actual speech inside a TTS wav via silencedetect, so words never show early."""
+    import re
+    p = subprocess.run(["ffmpeg", "-i", str(path), "-af", "silencedetect=noise=-38dB:d=0.06", "-f", "null", "-"],
+                       capture_output=True, text=True).stderr
+    starts = [float(x) for x in re.findall(r"silence_start: ([0-9.]+)", p)]
+    ends = [float(x) for x in re.findall(r"silence_end: ([0-9.]+)", p)]
+    onset = ends[0] if starts and starts[0] < 0.05 and ends else 0.0
+    end = total
+    if starts and (not ends or starts[-1] > (ends[-1] if ends else 0)):
+        end = starts[-1]
+    return onset, max(end, onset + 0.2)
+
+
 def build_ass():
     head = (f"[Script Info]\nScriptType: v4.00+\nPlayResX: {W}\nPlayResY: {H}\n\n[V4+ Styles]\n"
             "Format: Name,Fontname,Fontsize,PrimaryColour,SecondaryColour,OutlineColour,BackColour,Bold,"
@@ -23,38 +41,56 @@ def build_ass():
             "MarginL,MarginR,MarginV,Encoding\n"
             # Primary = not yet spoken (white), Secondary = spoken (red). \k fills Secondary->Primary,
             # so swap: Primary red, Secondary white and use \kf reversed via colour order below.
-            + ("Style: K,Tajawal Black,60,&H000000FF,&H00101010,&H00CDE6F0,&H00CDE6F0,0,0,0,0,100,100,0,0,3,14,0,2,60,60,%d,1\n\n" % (260 if H > W else 90)
+            + ("Style: K,Tajawal Black,60,&H000000FF,&H00101010,&H00CDE6F0,&H00CDE6F0,0,0,0,0,100,100,0,0,3,14,0,2,60,60,%d,1\n\n" % (200 if H > W else 70)
                if STYLE == "case_file" else
                "Style: K,Almarai,64,&H000000FF,&H00FFFFFF,&H00000000,&H80000000,1,0,0,0,100,100,0,0,1,4,1,2,60,60,70,1\n\n") +
             "[Events]\nFormat: Layer,Start,End,Style,Name,MarginL,MarginR,MarginV,Effect,Text\n")
     ev = []
     for ln in tl["lines"]:
         words = ln["text"].split()
-        # keep each cue to one fixed line: chunk to <= 6 words
-        n = 6
-        chunks = [words[i:i + n] for i in range(0, len(words), n)]
-        per_word = ln["dur"] / max(1, len(words))
-        t = ln["start"]
+        onset, end = speech_bounds(OUT / "audio" / f"{ln['i']:04d}.wav", ln["dur"])
+        # chunks: one line only (<= 26 chars, <= 6 words); the next chunk replaces it, nothing upcoming is shown
+        chunks, cur = [], []
+        for w in words:
+            if cur and (len(" ".join(cur + [w])) > 26 or len(cur) >= 6):
+                chunks.append(cur); cur = []
+            cur.append(w)
+        if cur:
+            chunks.append(cur)
+        # word time proportional to its letters, inside the real speech span
+        letters = [max(1, len(w.strip("،.؟!,:؛"))) for w in words]
+        span = end - onset
+        unit = span / sum(letters)
+        t = ln["start"] + onset
+        wi = 0
         for c in chunks:
-            # libass lays out karaoke-tagged runs left-to-right, which scrambles Arabic. So draw each
-            # word-state as its own event: words in visual (reversed) order, current word red.
             for j in range(len(c)):
-                # libass lays style runs out left-to-right (inside a run bidi works). Arabic reads right to left,
-                # so emit runs as: words after the current one, the current word (red), words before it.
+                dur_w = letters[wi] * unit
                 dk, rd = "{\\c&H101010&}", "{\\c&H0000FF&}"
-                runs = [(" ".join(c[j + 1:]), dk), (c[j], rd), (" ".join(c[:j]), dk)]
+                # libass lays style runs out left-to-right (inside a run bidi works). Arabic reads right to left,
+                # so the newest word comes first (leftmost), then the earlier words.
+                # progressive reveal: only words already spoken are shown (newest word red, at the left end)
+                runs = [(c[j], rd), (" ".join(c[:j]), dk)]
                 txt = " ".join(f"{col}{s}" for s, col in runs if s)
-                ev.append(f"Dialogue: 0,{ass_time(t + j*per_word)},{ass_time(t + (j+1)*per_word)},K,,0,0,0,,{txt}")
-            t += per_word * len(c)
+                ev.append(f"Dialogue: 0,{ass_time(t)},{ass_time(t + dur_w)},K,,0,0,0,,{txt}")
+                t += dur_w; wi += 1
     (OUT / "subs.ass").write_text(head + "\n".join(ev), encoding="utf-8")
 
 
 def segment_clip(i, ln, extra=0.0):
     """One visual per line (min 4s: lines shorter than 4s reuse next image via image field)."""
     d = ln["dur"] + ln["pause"] + extra
-    img = ln.get("image") or ("assets/images/paper_v.jpg" if H > W else "assets/images/default.jpg")
+    img = ln.get("image")
     out = OUT / f"seg{i:04d}.mp4"
     frames = int(d * FPS)
+    paper = "assets/images/paper_v.jpg" if H > W else "assets/images/default.jpg"
+    if STYLE == "case_file" and img:
+        z = f"zoompan=z='min(zoom+0.0006,1.15)':d={frames}:s={W}x{HI}:fps={FPS}"
+        subprocess.run(["ffmpeg", "-y", "-loglevel", "error", "-loop", "1", "-i", paper, "-i", img, "-filter_complex",
+                        f"[0:v]scale={W}:{H},setsar=1,fps={FPS}[p];[1:v]scale=2400:-1,{z},setsar=1[z];[p][z]overlay=0:0,format=yuv420p",
+                        "-t", str(d), "-an", str(out)], check=True)
+        return out
+    img = img or paper
     z = f"zoompan=z='min(zoom+0.0006,1.15)':d={frames}:s={W}x{H}:fps={FPS}"
     subprocess.run(["ffmpeg", "-y", "-loglevel", "error", "-i", img, "-vf",
                     f"scale=2400:-1,{z},format=yuv420p", "-t", str(d), "-an", str(out)], check=True)
@@ -108,7 +144,7 @@ def main():
         inputs += ["-i", str(OUT / "audio" / f"{ln['i']:04d}.wav")]
         ms = int(ln["start"] * 1000)
         filt.append(f"[{k}:a]adelay={ms}|{ms}[n{k}]"); mix.append(f"[n{k}]"); k += 1
-        if ln.get("sfx"):
+        if ln.get("sfx") and ln["sfx"] not in UI_SFX:  # story SFX stay; caption/transition sounds never play
             inputs += ["-i", f"assets/sfx/{ln['sfx']}.wav"]
             filt.append(f"[{k}:a]adelay={ms}|{ms},volume=0.6[n{k}]"); mix.append(f"[n{k}]"); k += 1
     inputs += ["-stream_loop", "-1", "-i", str(ASSETS / "ambience.wav")]
@@ -122,7 +158,7 @@ def main():
     stamp = STYLE == "case_file"
     fc = f"[0:v]ass={OUT/'subs.ass'}:fontsdir=assets/fonts[s]"
     if stamp:  # red "real story" stamp for the first 3.5 s (label required on every real-event story)
-        fc += f";[1:v]scale=iw*{W/1920*1.0:.3f}:-1[st];[s][st]overlay=(W-w)/2:{int(H*0.08)}:enable='between(t,0.3,3.8)'[o]"
+        fc += f";[1:v]scale=iw*{(W/1920) if H > W else 0.3:.3f}:-1[st];[s][st]overlay=(W-w)/2:{HI + 20}:enable='between(t,0.3,3.8)'[o]"
     else:
         fc += ";[s]null[o]"
     subprocess.run(["ffmpeg", "-y", "-loglevel", "error", "-i", str(video), "-i", "assets/images/stamp_real.png", "-i", str(audio),
