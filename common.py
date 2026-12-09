@@ -27,6 +27,9 @@ def verify_story(s: dict):
         return False, "missing real_event_label (قصة حقيقية attribution line)"
     if s.get("stamp_text") not in STAMPS.values():
         return False, "stamp_text missing or not an approved label (class A or B); unclassified stories are refused"
+    d = s.get("description") or ""
+    if not ("الذكاء الاصطناعي" in d or "AI" in d):
+        return False, "description must disclose AI-generated images (mention الذكاء الاصطناعي)"
     return True, "ok"
 
 
