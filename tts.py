@@ -135,7 +135,7 @@ def main():
         tl.append({"i": i, "text": ln["text"], "start": round(t, 3), "dur": dd, "pause": pause,
                    "sfx": ln.get("sfx"), "image": ln.get("image")})
         t += dd + pause
-    (OUT / "timeline.json").write_text(json.dumps({"story": s["id"], "total": t, "lines": tl}, ensure_ascii=False, indent=1), encoding="utf-8")
+    (OUT / "timeline.json").write_text(json.dumps({"story": s["id"], "stamp_text": s["stamp_text"], "total": t, "lines": tl}, ensure_ascii=False, indent=1), encoding="utf-8")
     print("audio total sec", round(t, 1), "requests", len(batches))
 
 
