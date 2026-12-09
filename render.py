@@ -72,7 +72,9 @@ def build_ass():
                 # progressive reveal: only words already spoken are shown (newest word red, at the left end)
                 runs = [(c[j], rd), (" ".join(c[:j]), dk)]
                 txt = " ".join(f"{col}{s}" for s, col in runs if s)
-                ev.append(f"Dialogue: 0,{ass_time(t)},{ass_time(t + dur_w)},K,,0,0,0,,{txt}")
+                # captions are burned into the body only (the end card is appended after) and always cleared 0.3 s early
+                if t < tl["total"] - 0.3:
+                    ev.append(f"Dialogue: 0,{ass_time(t)},{ass_time(min(t + dur_w, tl['total'] - 0.3))},K,,0,0,0,,{txt}")
                 t += dur_w; wi += 1
     (OUT / "subs.ass").write_text(head + "\n".join(ev), encoding="utf-8")
 
