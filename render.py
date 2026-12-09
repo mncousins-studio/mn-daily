@@ -107,6 +107,16 @@ def build_ass():
     (OUT / "subs.ass").write_text(head + "\n".join(ev), encoding="utf-8")
 
 
+def _variation():
+    p = OUT / "variation.json"
+    return json.loads(p.read_text()) if p.exists() else {}
+
+
+VAR = _variation()
+ZEXPR = {"in_fast": "min(zoom+0.0010,1.22)", "out_slow": "if(eq(on,1),1.15,max(zoom-0.0006,1.0))"}.get(
+    VAR.get("zoom"), "min(zoom+0.0006,1.15)")
+
+
 def segment_clip(i, ln, extra=0.0):
     """One visual per line (min 4s: lines shorter than 4s reuse next image via image field)."""
     d = ln["dur"] + ln["pause"] + extra
@@ -118,13 +128,13 @@ def segment_clip(i, ln, extra=0.0):
         # landscape: the whole 16:9 picture is shown (never cropped), centred in the image zone on the paper
         fw = (int(HI * 16 / 9) // 2 * 2) if H <= W else W
         zx = (W - fw) // 2
-        z = f"zoompan=z='min(zoom+0.0006,1.15)':d={frames}:s={fw}x{HI}:fps={FPS}"
+        z = f"zoompan=z='{ZEXPR}':d={frames}:s={fw}x{HI}:fps={FPS}"
         subprocess.run(["ffmpeg", "-y", "-loglevel", "error", "-loop", "1", "-i", paper, "-i", img, "-filter_complex",
                         f"[0:v]scale={W}:{H},setsar=1,fps={FPS}[p];[1:v]scale=2400:-1,{z},setsar=1[z];[p][z]overlay={zx}:0,format=yuv420p",
                         "-t", str(d), "-an", str(out)], check=True)
         return out
     img = img or paper
-    z = f"zoompan=z='min(zoom+0.0006,1.15)':d={frames}:s={W}x{H}:fps={FPS}"
+    z = f"zoompan=z='{ZEXPR}':d={frames}:s={W}x{H}:fps={FPS}"
     subprocess.run(["ffmpeg", "-y", "-loglevel", "error", "-i", img, "-vf",
                     f"scale=2400:-1,{z},format=yuv420p", "-t", str(d), "-an", str(out)], check=True)
     return out
@@ -137,6 +147,10 @@ def main():
     # dissolve, horzclose = TV-off slit, zoomin). Cuts inside a scene are hard cuts.
     T = 0.4
     order = ["fadeblack", "hblur", "fadewhite", "dissolve", "horzclose", "zoomin", "fadeblack", "wipeleft"]
+    sh = VAR.get("transition_shift", 0) % len(order)
+    order = order[sh:] + order[:sh]
+    if VAR.get("transition_dir") == "rev":
+        order = order[::-1]
     scenes, cur, prev_img = [], [], None
     for i, ln in enumerate(tl["lines"]):
         img = ln.get("image")
@@ -214,12 +228,17 @@ def main():
     subprocess.run(["ffmpeg", "-y", "-loglevel", "error", *inputs, "-filter_complex", fc, "-map", "[o]", "-map", "2:a",
                     "-c:v", "libx264", "-preset", "veryfast", "-crf", "20", "-c:a", "copy", "-shortest", str(body)], check=True)
     final = OUT / "final.mp4"
-    subprocess.run(["ffmpeg", "-y", "-loglevel", "error", "-i", str(ASSETS / "intro.mp4"), "-i", str(body),
-                    "-i", str(ASSETS / "outro.mp4"), "-filter_complex",
-                    f"[0:v]scale={W}:{H}:force_original_aspect_ratio=decrease,pad={W}:{H}:(ow-iw)/2:(oh-ih)/2:black,setsar=1,fps=30[a];[1:v]setsar=1[b];[2:v]scale={W}:{H}:force_original_aspect_ratio=decrease,pad={W}:{H}:(ow-iw)/2:(oh-ih)/2:black,setsar=1,fps=30[c];"
-                    "[a][0:a][b][1:a][c][2:a]concat=n=3:v=1:a=1[v][au]",
-                    "-map", "[v]", "-map", "[au]", "-c:v", "libx264", "-crf", "20", "-c:a", "aac", str(final)],
-                   check=True)
+    sc = lambda n: f"scale={W}:{H}:force_original_aspect_ratio=decrease,pad={W}:{H}:(ow-iw)/2:(oh-ih)/2:black,setsar=1,fps=30"
+    if VAR.get("intro") == "cold_open":  # variation: story starts immediately, brand intro skipped
+        subprocess.run(["ffmpeg", "-y", "-loglevel", "error", "-i", str(body), "-i", str(ASSETS / "outro.mp4"), "-filter_complex",
+                        f"[0:v]setsar=1[b];[1:v]{sc(1)}[c];[b][0:a][c][1:a]concat=n=2:v=1:a=1[v][au]",
+                        "-map", "[v]", "-map", "[au]", "-c:v", "libx264", "-crf", "20", "-c:a", "aac", str(final)], check=True)
+    else:
+        subprocess.run(["ffmpeg", "-y", "-loglevel", "error", "-i", str(ASSETS / "intro.mp4"), "-i", str(body),
+                        "-i", str(ASSETS / "outro.mp4"), "-filter_complex",
+                        f"[0:v]{sc(0)}[a];[1:v]setsar=1[b];[2:v]{sc(2)}[c];"
+                        "[a][0:a][b][1:a][c][2:a]concat=n=3:v=1:a=1[v][au]",
+                        "-map", "[v]", "-map", "[au]", "-c:v", "libx264", "-crf", "20", "-c:a", "aac", str(final)], check=True)
     print("rendered", final)
 
 
