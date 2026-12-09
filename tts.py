@@ -1,7 +1,7 @@
 """Audio-first TTS, quota-safe. Free-tier design (no billing):
  - Lines of the same speaker are batched into ONE request (<= BATCH_CHARS characters), so a 10-15 min story needs
    roughly 10-15 requests/day instead of 100+. Audio is split back into lines at the longest silences.
- - The voice stays the one used for earlier MN Cousins episodes: narrator = Despina on gemini-2.5-flash-preview-tts.
+ - Narrator voice/style now rotates per video (Majed, Dec 9; see ypp_check.py). Default if no variation.json: Despina on gemini-2.5-flash-preview-tts.
    Other free Gemini TTS models have their own quota but may sound different, so they are used ONLY when
    GEMINI_TTS_MODELS lists them (comma separated, first = preferred). A quota error (429) moves to the next model,
    then waits and retries; if every model is out of quota the run stops with a clear message.
@@ -105,8 +105,12 @@ def split_by_chars(pcm, texts):
     return out
 
 
+VAR = json.loads((OUT / "variation.json").read_text()) if (OUT / "variation.json").exists() else {}
+
+
 def main():
     s = next_story()
+    print("narrator:", VAR.get("narrator_voice", "default"))
     voices = load_json("voices.json")
     d = OUT / "audio"; d.mkdir(parents=True, exist_ok=True)
     lines = s["lines"]
@@ -122,7 +126,9 @@ def main():
     pcm_lines = {}
     for b in batches:
         idx = [i for i, _ in b]; texts = [lines[i]["text"] for i in idx]
-        v = voices.get(b[0][1], voices["narrator"])
+        v = dict(voices.get(b[0][1], voices["narrator"]))
+        if b[0][1] == "narrator" and VAR.get("narrator_voice"):  # per-video rotation from ypp_check (all channels)
+            v["voice"], v["style"] = VAR["narrator_voice"], VAR.get("narrator_style", v["style"])
         prompt = (f"{v['style']}\n\nRead the following {len(texts)} line(s) in order, leaving a clear pause of about one "
                   "second between lines. Read only the text, add nothing:\n\n" + "\n\n".join(texts))
         segs = None
