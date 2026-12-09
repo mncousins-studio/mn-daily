@@ -34,7 +34,21 @@ jobs:
       - run: python check_provenance.py
         working-directory: .
         env: {PYTHONPATH: .}
-      - run: python tts.py && python render.py && ffmpeg -y -loglevel error -i out/final.mp4 -vf scale=-2:960 -crf 31 -preset veryfast out/preview.mp4
+      - uses: actions/cache/restore@v4
+        with:
+          path: out/tts_cache
+          key: tts-${{ hashFiles('private/stories/*.json') }}-${{ github.run_id }}
+          restore-keys: tts-${{ hashFiles('private/stories/*.json') }}-
+      - run: python tts.py
+        env:
+          PYTHONPATH: .
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+      - uses: actions/cache/save@v4
+        if: always()
+        with:
+          path: out/tts_cache
+          key: tts-${{ hashFiles('private/stories/*.json') }}-${{ github.run_id }}
+      - run: python render.py && ffmpeg -y -loglevel error -i out/final.mp4 -vf scale=-2:960 -crf 31 -preset veryfast out/preview.mp4
         env:
           VERTICAL: ${{ inputs.vertical == 'true' && '1' || '' }}
           PYTHONPATH: .
