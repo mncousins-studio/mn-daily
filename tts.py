@@ -73,27 +73,64 @@ def silences(path):
     return list(zip(s, e[:len(s)]))
 
 
+def choose_cuts(sil, total, chars):
+    """Pick len(chars)-1 cut points among silences (mid, dur) by dynamic programming.
+    Each segment should last about chars*rate + one line-pause; long silences are preferred as cuts.
+    Unlike a single text-share estimate, errors cannot accumulate through a batch."""
+    n = len(chars)
+    tot = sum(chars)
+    PAUSE = 1.0
+    rate = max(0.01, (total - (n - 1) * PAUSE) / tot)
+    S = [m for m, _ in sil]; D = [d for _, d in sil]
+    m_ = len(S)
+    if m_ < n - 1:
+        return None
+    INF = float("inf")
+    # best[k][s]: min cost with k-th cut (1-based) at silence s
+    best = [[INF] * m_ for _ in range(n)]
+    back = [[-1] * m_ for _ in range(n)]
+    def seg_cost(a, b, c):  # segment from time a to b holding c chars
+        exp = c * rate + PAUSE
+        return ((b - a) / exp - 1.0) ** 2
+    for s in range(m_):
+        best[1][s] = seg_cost(0.0, S[s], chars[0]) - 0.5 * min(D[s], 1.2)
+    for k in range(2, n):
+        for s in range(m_):
+            for p in range(s):
+                if best[k - 1][p] == INF:
+                    continue
+                c = best[k - 1][p] + seg_cost(S[p], S[s], chars[k - 1]) - 0.5 * min(D[s], 1.2)
+                if c < best[k][s]:
+                    best[k][s] = c; back[k][s] = p
+    end = INF; es = -1
+    for s in range(m_):
+        if best[n - 1][s] < INF:
+            c = best[n - 1][s] + seg_cost(S[s], total, chars[n - 1])
+            if c < end:
+                end = c; es = s
+    if es < 0:
+        return None
+    cuts, s = [], es
+    for k in range(n - 1, 0, -1):
+        cuts.append(S[s]); s = back[k][s]
+    return cuts[::-1]
+
+
 def split_batch(pcm, texts, tmp):
-    """Cut batch audio into len(texts) segments. Each boundary is snapped to the silence nearest to where the
-    text share says it should be (a pause inside a sentence can be as long as the gap between lines, so
-    'longest silences' alone is unreliable). No re-roll is ever needed: re-rolls burn free-tier requests."""
+    """Cut batch audio into len(texts) segments with choose_cuts (silence DP), falling back to the text share.
+    No re-roll is ever needed: re-rolls burn free-tier requests."""
     total = len(pcm) / 2 / RATE
     n = len(texts)
     if n == 1:
         return [pcm]
     write_wav(tmp, pcm)
     sil = [((a + b) / 2, b - a) for a, b in silences(tmp) if a > 0.3 and b < total - 0.1 and b > a]
-    chars = [max(1, len(x)) for x in texts]; tot = sum(chars)
-    tol = max(2.0, 0.10 * total / max(1, n) * 3)
-    pts, cum, last = [0.0], 0, 0.0
-    for k in range(n - 1):
-        cum += chars[k]
-        e = total * cum / tot
-        cand = [(m, d) for m, d in sil if m > last + 0.3 and abs(m - e) <= tol]
-        # prefer long silences close to the expected position
-        m = max(cand, key=lambda x: x[1] - 0.6 * abs(x[0] - e))[0] if cand else e
-        pts.append(m); last = m
-    pts.append(total)
+    chars = [max(1, len(x)) for x in texts]
+    cuts = choose_cuts(sil, total, chars) if len(sil) >= n - 1 else None
+    if cuts is None:
+        print("split: not enough silences, falling back to text share", file=sys.stderr)
+        return split_by_chars(pcm, texts)
+    pts = [0.0] + cuts + [total]
     return [pcm[int(pts[i] * RATE) * 2:int(pts[i + 1] * RATE) * 2] for i in range(n)]
 
 
