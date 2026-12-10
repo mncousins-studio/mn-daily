@@ -35,14 +35,17 @@ jobs:
         working-directory: .
         env: {PYTHONPATH: .}
       - name: YPP pre-upload compliance check (fails the run on any violation)
-        run: python ypp_check.py
+        shell: bash
+        run: python ypp_check.py 2>&1 | tee ypp.log
         env: {PYTHONPATH: .}
       - uses: actions/cache/restore@v4
         with:
           path: out/tts_cache
           key: tts-${{ hashFiles('private/stories/*.json') }}-${{ github.run_id }}
           restore-keys: tts-${{ hashFiles('private/stories/*.json') }}-
-      - run: python tts.py
+      - name: TTS
+        shell: bash
+        run: python tts.py 2>&1 | tee tts.log
         env:
           PYTHONPATH: .
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
@@ -51,6 +54,15 @@ jobs:
         with:
           path: out/tts_cache
           key: tts-${{ hashFiles('private/stories/*.json') }}-${{ github.run_id }}
+      - name: run summary (YPP + TTS logs, variation)
+        if: always()
+        shell: bash
+        run: |
+          {
+            echo "## YPP pre-upload check"; echo '```'; cat ypp.log 2>/dev/null || echo "no log"; echo '```'
+            echo "## TTS"; echo '```'; tail -n 40 tts.log 2>/dev/null | grep -v -i "key" || echo "no log"; echo '```'
+            echo "## Variation"; echo '```'; cat out/variation.json 2>/dev/null; echo; echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
       - run: python render.py && ffmpeg -y -loglevel error -i out/final.mp4 -vf scale=-2:960 -crf 31 -preset veryfast out/preview.mp4
         env:
           VERTICAL: ${{ inputs.vertical == 'true' && '1' || '' }}
