@@ -229,16 +229,18 @@ def main():
                     "-c:v", "libx264", "-preset", "veryfast", "-crf", "20", "-c:a", "copy", "-shortest", str(body)], check=True)
     final = OUT / "final.mp4"
     sc = lambda n: f"scale={W}:{H}:force_original_aspect_ratio=decrease,pad={W}:{H}:(ow-iw)/2:(oh-ih)/2:black,setsar=1,fps=30"
-    if VAR.get("intro") == "cold_open":  # variation: story starts immediately, brand intro skipped
-        subprocess.run(["ffmpeg", "-y", "-loglevel", "error", "-i", str(body), "-i", str(ASSETS / "outro.mp4"), "-filter_complex",
-                        f"[0:v]setsar=1[b];[1:v]{sc(1)}[c];[b][0:a][c][1:a]concat=n=2:v=1:a=1[v][au]",
-                        "-map", "[v]", "-map", "[au]", "-c:v", "libx264", "-crf", "20", "-c:a", "aac", str(final)], check=True)
+    # The brand intro (with its music) is always kept: "short" is a 3.0 s cut of it (music + logo reveal), "full" is the 5 s original.
+    if VAR.get("intro") == "short":
+        iv = f"[0:v]trim=1.6:4.6,setpts=PTS-STARTPTS,{sc(0)},fade=t=out:st=2.5:d=0.5[a]"
+        ia = "[0:a]atrim=1.6:4.6,asetpts=PTS-STARTPTS,afade=t=in:d=0.25,afade=t=out:st=2.4:d=0.6[ia]"
     else:
-        subprocess.run(["ffmpeg", "-y", "-loglevel", "error", "-i", str(ASSETS / "intro.mp4"), "-i", str(body),
-                        "-i", str(ASSETS / "outro.mp4"), "-filter_complex",
-                        f"[0:v]{sc(0)}[a];[1:v]setsar=1[b];[2:v]{sc(2)}[c];"
-                        "[a][0:a][b][1:a][c][2:a]concat=n=3:v=1:a=1[v][au]",
-                        "-map", "[v]", "-map", "[au]", "-c:v", "libx264", "-crf", "20", "-c:a", "aac", str(final)], check=True)
+        iv = f"[0:v]{sc(0)}[a]"
+        ia = "[0:a]anull[ia]"
+    subprocess.run(["ffmpeg", "-y", "-loglevel", "error", "-i", str(ASSETS / "intro.mp4"), "-i", str(body),
+                    "-i", str(ASSETS / "outro.mp4"), "-filter_complex",
+                    f"{iv};{ia};[1:v]setsar=1[b];[2:v]{sc(2)}[c];"
+                    "[a][ia][b][1:a][c][2:a]concat=n=3:v=1:a=1[v][au]",
+                    "-map", "[v]", "-map", "[au]", "-c:v", "libx264", "-crf", "20", "-c:a", "aac", str(final)], check=True)
     print("rendered", final)
 
 
