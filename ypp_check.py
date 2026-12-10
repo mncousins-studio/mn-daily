@@ -11,7 +11,7 @@ from common import STORY_DIR, OUT, PROVENANCE, STAMPS, load_json, next_story
 NOW_FIELDS = ("title", "description", "tags", "body")
 # Variation dimensions rendered by render.py. Each new video must differ from the previous one on >= 3 of 4.
 DIMS = {
-    "intro": ["full", "cold_open"],
+    "intro": ["full", "cold_open", "cold_open"],  # short openings: cold open (no brand intro) twice as likely
     "zoom": ["in_slow", "in_fast", "out_slow"],
     "transition_shift": [0, 1, 2, 3, 4, 5, 6, 7],
     "transition_dir": ["fwd", "rev"],
@@ -94,6 +94,12 @@ def main():
     tags = s.get("tags", [])
     chk("tags_ok", sum(len(x) + 1 for x in tags) <= 450 and len(tags) <= 15, f"{len(tags)} tags")
     chk("tags_present", len(tags) >= 3, f"{len(tags)} tags (story-specific tags help; WARN)", warn=True)
+    # 2b. short, varied opening line (Majed, Dec 10): first spoken line short and not the same opener as other stories
+    first = (s.get("lines") or [{}])[0].get("text", "")
+    chk("opening_short", 0 < len(first) <= 110, f"{len(first)} chars (max 110)")
+    fo = " ".join(norm(first)[:4])
+    same = [h["id"] for h in hist if h.get("lines") and " ".join(norm(h["lines"][0]["text"])[:4]) == fo]
+    chk("opening_varied", not same, "same first 4 words as opener of: " + ", ".join(same) if same else "ok")
     # 3. disclosure + labels
     chk("ai_disclosure", "الذكاء الاصطناعي" in d or "AI" in d, "AI-image disclosure in description")
     chk("source_label", s.get("stamp_text") in STAMPS.values(), s.get("stamp_text", ""))
