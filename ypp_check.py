@@ -11,7 +11,7 @@ from common import STORY_DIR, OUT, PROVENANCE, STAMPS, load_json, next_story
 NOW_FIELDS = ("title", "description", "tags", "body")
 # Variation dimensions rendered by render.py. Each new video must differ from the previous one on >= 3 of 4.
 DIMS = {
-    "intro": ["full", "cold_open", "cold_open"],  # short openings: cold open (no brand intro) twice as likely
+    "intro": ["short", "short", "full"],  # short openings: 3 s cut of the brand intro (music kept) is twice as likely as the 5 s full intro
     "zoom": ["in_slow", "in_fast", "out_slow"],
     "transition_shift": [0, 1, 2, 3, 4, 5, 6, 7],
     "transition_dir": ["fwd", "rev"],
