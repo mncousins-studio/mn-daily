@@ -3,6 +3,10 @@ on:
   # schedule disabled until Majed approves any schedule
   workflow_dispatch:
     inputs:
+      duba_probe:
+        description: Duba batch 2 speech-only probe (one call; no render, Drive or YouTube)
+        type: boolean
+        default: false
       vertical:
         description: vertical 9:16
         default: "true"
@@ -16,6 +20,7 @@ jobs:
   build:
     runs-on: ubuntu-latest
     timeout-minutes: 90
+    if: ${{ !inputs.duba_probe }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/checkout@v4
@@ -87,3 +92,32 @@ jobs:
           rc=$?
           tail -3 guard.txt
           if [ "$rc" -ne 0 ] && grep -q "REFUSED: build contains a user-provided" guard.txt; then echo "GUARD OK: live upload refused (exit $rc)"; else echo "GUARD FAILED"; exit 1; fi
+
+  duba-probe:
+    if: ${{ inputs.duba_probe }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: ${{ secrets.PRIVATE_REPO }}
+          token: ${{ secrets.PRIVATE_REPO_TOKEN }}
+          path: private
+      - uses: actions/setup-python@v5
+        with: {python-version: "3.11"}
+      - name: Probe Duba batch 2 with one Gemini request
+        shell: bash
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          TTS_MAX_REQUESTS: "1"
+        run: |
+          python ypp_check.py > probe-plan.log
+          python tts.py --probe-batch 2 2>&1 | tee probe.log
+      - name: Probe result
+        if: always()
+        run: |
+          echo '## Duba batch 2 speech probe (no render or upload)' >> "$GITHUB_STEP_SUMMARY"
+          if [ -f probe.log ]; then
+            grep -E '^(narrator:|tts batch |TTS HTTP |TTS probe returned |TTS returned )' probe.log >> "$GITHUB_STEP_SUMMARY" || true
+          fi
