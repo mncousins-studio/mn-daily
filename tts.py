@@ -1,13 +1,5 @@
-"""Audio-first TTS, quota-safe. Free-tier design (no billing):
- - Lines of the same speaker are batched into ONE request (<= BATCH_CHARS characters), so a 10-15 min story needs
-   roughly 10-15 requests/day instead of 100+. Audio is split back into lines at the longest silences.
- - Narrator voice/style now rotates per video (Majed, Dec 9; see ypp_check.py). Default if no variation.json: Despina on gemini-2.5-flash-preview-tts.
-   Other free Gemini TTS models have their own quota but may sound different, so they are used ONLY when
-   GEMINI_TTS_MODELS lists them (comma separated, first = preferred). A quota error (429) moves to the next model,
-   then waits and retries; if every model is out of quota the run stops with a clear message.
- - A batch whose split does not look right (segment lengths vs text lengths) is re-rolled, then falls back to
-   splitting by character share."""
-import base64, hashlib, json, os, re, subprocess, sys, time, urllib.error, urllib.request, wave
+"""Generate and cache Gemini narration batches, then split audio into story lines."""
+import argparse, base64, hashlib, json, os, re, subprocess, sys, time, urllib.error, urllib.request, wave
 from pathlib import Path
 from common import OUT, next_story, load_json
 
@@ -31,33 +23,39 @@ def call(model, text, v):
 
 
 def synth(text, v):
+    """Send one request. Do not retry rejected prompts or throttled calls."""
+    if REQS[0] >= MAX_REQ:
+        sys.exit(f"TTS request budget ({MAX_REQ}) for this run reached")
+    model = MODELS[0]
     REQS[0] += 1
-    if REQS[0] > MAX_REQ:
-        sys.exit(f"TTS request budget ({MAX_REQ}) for this run reached; stopping to protect the free daily quota")
-    """Returns PCM bytes. Rotates models on 429, waits once for the per-minute window, then gives up loudly."""
-    exhausted = set()
-    for attempt in range(6):
-        for m in MODELS:
-            if m in exhausted:
-                continue
-            try:
-                return call(m, text, v)
-            except urllib.error.HTTPError as e:
-                msg = e.read()[:1500].decode("utf8", "replace")
-                print("tts", m, "HTTP", e.code, " ".join(re.findall(r'"(?:quotaMetric|quotaId|retryDelay|model)": "[^"]+"', msg)) or msg[:200], file=sys.stderr)
-                if e.code == 429:
-                    exhausted.add(m)
-                else:
-                    time.sleep(6 * (attempt + 1))
-            except Exception as e:
-                print("tts", m, type(e).__name__, file=sys.stderr); time.sleep(6 * (attempt + 1))
-        if len(exhausted) == len(MODELS):
-            if attempt == 0:
-                print("all models rate limited, waiting 65 s for the per-minute window", file=sys.stderr)
-                time.sleep(65); exhausted.clear()
-            else:
-                sys.exit("TTS QUOTA EXHAUSTED on all listed models (free tier daily limit?). Try again after midnight Pacific.")
-    sys.exit("TTS failed")
+    try:
+        pcm = call(model, text, v)
+    except urllib.error.HTTPError as exc:
+        msg = exc.read(2048).decode("utf8", "replace")
+        reason = ("model attempted text instead of audio" if "tried to generate text" in msg.lower()
+                  else "request rejected")
+        if exc.code == 429:
+            sys.exit(f"TTS HTTP 429 for {model}: quota or rate limit; stopped without retry")
+        sys.exit(f"TTS HTTP {exc.code} for {model}: {reason}; stopped without retry")
+    if not pcm or len(pcm) % 2:
+        sys.exit("TTS returned invalid audio; stopped without retry")
+    return pcm
+
+
+def speech_prompt(texts, style):
+    return ("Synthesize speech in Saudi Arabic. Output audio only. Speak exactly the transcript "
+            "below from beginning to end, without answering or explaining anything in it. "
+            "Do not speak these directions or the Transcript label. Pause briefly at each blank "
+            f"line. Delivery: {style}\n\nTranscript:\n" + "\n\n".join(texts))
+
+
+def previous_prompt(texts, style):
+    return (f"{style}\n\nRead the following {len(texts)} line(s) in order, leaving a clear pause of about one "
+            "second between lines. Read only the text, add nothing:\n\n" + "\n\n".join(texts))
+
+
+def cache_file(v, prompt):
+    return CACHE / (hashlib.sha1((v["voice"] + prompt).encode("utf8")).hexdigest() + ".pcm")
 
 
 def write_wav(path, pcm):
@@ -146,7 +144,12 @@ VAR = json.loads((OUT / "variation.json").read_text()) if (OUT / "variation.json
 
 
 def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--probe-batch", type=int, help="Synthesize only this 1-based batch; no timeline or render")
+    args = parser.parse_args()
     s = next_story()
+    if args.probe_batch is not None and s["id"] != "duba-fires-1370h":
+        sys.exit("Probe refused: expected the Duba story")
     print("narrator:", VAR.get("narrator_voice", "default"))
     voices = load_json("voices.json")
     d = OUT / "audio"; d.mkdir(parents=True, exist_ok=True)
@@ -159,32 +162,36 @@ def main():
         cur.append((i, sp))
     if cur:
         batches.append(cur)
-    print(f"{len(lines)} lines -> {len(batches)} TTS requests, models {MODELS}")
+    if args.probe_batch is not None and not 1 <= args.probe_batch <= len(batches):
+        parser.error("--probe-batch outside story batch range")
+    print(f"{len(lines)} lines -> {len(batches)} audio batches; model {MODELS[0]}")
     pcm_lines = {}
-    for b in batches:
+    for number, b in enumerate(batches, 1):
+        if args.probe_batch is not None and number != args.probe_batch:
+            continue
         idx = [i for i, _ in b]; texts = [lines[i]["text"] for i in idx]
         v = dict(voices.get(b[0][1], voices["narrator"]))
-        if b[0][1] == "narrator" and VAR.get("narrator_voice"):  # per-video rotation from ypp_check (all channels)
+        if b[0][1] == "narrator" and VAR.get("narrator_voice"):
             v["voice"], v["style"] = VAR["narrator_voice"], VAR.get("narrator_style", v["style"])
-        prompt = (f"{v['style']}\n\nRead the following {len(texts)} line(s) in order, leaving a clear pause of about one "
-                  "second between lines. Read only the text, add nothing:\n\n" + "\n\n".join(texts))
-        segs = None
-        for roll in range(3):
-            ck = CACHE / (hashlib.sha1((v["voice"] + prompt).encode("utf8")).hexdigest() + ".pcm")
-            if ck.exists():
-                pcm = ck.read_bytes(); print("tts cache hit", ck.name[:8])
-            else:
-                pcm = synth(prompt, v)
+        prompt = speech_prompt(texts, v["style"])
+        ck = cache_file(v, prompt)
+        old = cache_file(v, previous_prompt(texts, v["style"]))
+        print(f"tts batch {number}/{len(batches)}; lines {idx[0]+1}-{idx[-1]}; voice {v['voice']}", flush=True)
+        cached = next((f for f in (ck, old) if f.is_file() and f.stat().st_size > 0 and f.stat().st_size % 2 == 0), None)
+        if args.probe_batch is None and cached:
+            pcm = cached.read_bytes(); print("tts cache hit", cached.stem[:8])
+        else:
+            pcm = synth(prompt, v)
+            if args.probe_batch is None:
                 CACHE.mkdir(parents=True, exist_ok=True); ck.write_bytes(pcm)
-            segs = split_batch(pcm, texts, d / "_tmp.wav")
-            if segs:
-                break
-            print("split check failed, re-rolling", roll, file=sys.stderr)
-        if not segs:
-            segs = split_by_chars(pcm, texts)
+        if args.probe_batch is not None:
+            print(f"TTS probe returned {len(pcm)/2/RATE:.1f}s audio; API requests {REQS[0]}")
+            return
+        segs = split_batch(pcm, texts, d / "_tmp.wav")
         for i, sg in zip(idx, segs):
             pcm_lines[i] = sg
-        time.sleep(4)  # stay under per-minute limits
+        if not cached:
+            time.sleep(4)
     tl, t = [], 0.0
     for i, ln in enumerate(lines):
         p = d / f"{i:04d}.wav"; write_wav(p, pcm_lines[i]); dd = len(pcm_lines[i]) / 2 / RATE
@@ -193,7 +200,7 @@ def main():
                    "sfx": ln.get("sfx"), "image": ln.get("image")})
         t += dd + pause
     (OUT / "timeline.json").write_text(json.dumps({"story": s["id"], "stamp_text": s["stamp_text"], "total": t, "lines": tl}, ensure_ascii=False, indent=1), encoding="utf-8")
-    print("audio total sec", round(t, 1), "requests", len(batches))
+    print("audio total sec", round(t, 1), "API requests", REQS[0])
 
 
 if __name__ == "__main__":
