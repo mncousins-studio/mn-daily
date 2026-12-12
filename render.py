@@ -13,6 +13,9 @@ STORY_SFX = {"door_knock", "footsteps", "thud"}  # allowlist: only story sounds 
 UI_SFX = {"whoosh", "swoosh", "stamp", "pop", "ding", "transition", "text"}  # tonal UI sounds: banned in every style
 HI = int(H * (0.62 if H > W else 0.70))
 tl = load_json(OUT / "timeline.json")
+FULLBLEED = os.environ.get("DUBA_FULLBLEED") == "1"
+if FULLBLEED and (H >= W or tl.get("story") != "duba-fires-1370h" or STYLE != "case_file"):
+    sys.exit("Duba layout requires the Duba story and landscape case-file format")
 ASSETS = Path("assets")  # intro.mp4, outro.mp4, ambience.wav (all listed in provenance)
 
 
@@ -71,6 +74,8 @@ def build_ass():
                if STYLE == "case_file" else
                "Style: K,Almarai,64,&H000000FF,&H00FFFFFF,&H00000000,&H80000000,1,0,0,0,100,100,0,0,1,4,1,2,60,60,70,1\n\n") +
             "[Events]\nFormat: Layer,Start,End,Style,Name,MarginL,MarginR,MarginV,Effect,Text\n")
+    if FULLBLEED:
+        head = head.replace("0,2,60,60,70,1", "0,2,60,60,54,1")
     ev = []
     for ln in tl["lines"]:
         words = ln["text"].split()
@@ -124,6 +129,18 @@ def segment_clip(i, ln, extra=0.0):
     out = OUT / f"seg{i:04d}.mp4"
     frames = int(d * FPS)
     paper = "assets/images/paper_v.jpg" if H > W else "assets/images/default.jpg"
+    if FULLBLEED:
+        if not img:
+            sys.exit("Duba layout requires a story image in each scene")
+        # Centered cover crop; vary direction per cut. Keep moving throughout the shot.
+        step = f"min(on/{max(1, frames-1)},1)"
+        travel = f"(0.5-0.5*cos(PI*{step}))"
+        motion = travel if i % 2 == 0 else f"(1-{travel})"
+        z = f"zoompan=z='1.015+0.070*{motion}':x='(iw-iw/zoom)/2':y='(ih-ih/zoom)/2':d={frames}:s={W}x{H}:fps={FPS}"
+        subprocess.run(["ffmpeg", "-y", "-loglevel", "error", "-i", img, "-vf",
+                        f"scale=2560:1440:force_original_aspect_ratio=increase,crop=2560:1440,setsar=1,{z},format=yuv420p",
+                        "-t", str(d), "-an", str(out)], check=True)
+        return out
     if STYLE == "case_file" and img:
         # landscape: the whole 16:9 picture is shown (never cropped), centred in the image zone on the paper
         fw = (int(HI * 16 / 9) // 2 * 2) if H <= W else W
@@ -208,22 +225,40 @@ def main():
     fc = f"[0:v]ass={OUT/'subs.ass'}:fontsdir=assets/fonts[s0]"
     last = "[s0]"
     if cf:  # red "real story" stamp for the first 3.5 s (label required on every real-event story)
-        fc += f";[1:v]scale=iw*{(W/1920) if H > W else 0.3:.3f}:-1[st];{last}[st]overlay=(W-w)/2:{HI + 20}:enable='between(t,0.3,3.8)'[s1]"
+        stamp_x, stamp_y = ("38", 42) if FULLBLEED else ("(W-w)/2", HI + 20)
+        fc += f";[1:v]scale=iw*{(W/1920) if H > W else 0.36 if FULLBLEED else 0.3:.3f}:-1[st];{last}[st]overlay={stamp_x}:{stamp_y}:enable='between(t,0.3,3.8)'[s1]"
         last = "[s1]"
     inputs = ["-i", str(video), "-i", build_stamp(tl["stamp_text"]) if cf else "assets/images/stamp_real.png", "-i", str(audio)]
+    if FULLBLEED:
+        if cta_file != "assets/cta_original.mov" or not cta:
+            sys.exit("Duba layout requires the original muted CTA")
+        from PIL import Image, ImageDraw
+        logo = Image.open(ASSETS / "logo.png").convert("RGBA")
+        logo = logo.resize((160, 160), Image.Resampling.LANCZOS)
+        mask = Image.new("L", logo.size, 0)
+        ImageDraw.Draw(mask).ellipse((0, 0, 159, 159), fill=255)
+        logo.putalpha(mask)
+        logo.save(OUT / "corner_logo.png")
     if cta:  # subscribe/like/bell animation: green keyed out, looped, MUTED (video only), clean zone only
         cw = 520 if H > W else 360
         ch = int(cw * 240 / 700)
         cy = (H - 150 - 110 - 20 - ch) if H > W else (HI + 12)   # always above the caption strip, below the image
-        t0 = 0 if H > W else 3.9                                  # landscape: wait until the stamp has gone
+        cx = "40" if FULLBLEED else "(W-w)/2"
+        if FULLBLEED:
+            cy = H - ch - 38
+        t0 = 0 if H > W or FULLBLEED else 3.9                                  # landscape: wait until the stamp has gone
         green = cta_file.endswith(".mp4")
         key = (f"trim=end_frame=250,setpts=PTS-STARTPTS,loop=loop={int(tl['total'] // 8.4) + 2}:size=250:start=0,"
                "chromakey=0x0dff00:0.22:0.08,despill=type=green,") if green else ""
         # TikTok clip: its widget shrinks away after ~8.5 s, so loop only the first 250 frames (8.4 s) with the loop filter
         inputs += (["-i", cta_file] if green else ["-stream_loop", "-1", "-i", cta_file])
         fc += (f";[3:v]{key}scale={cw}:{ch},format=yuva420p[cta];"
-               f"{last}[cta]overlay=(W-w)/2:{cy}:enable='gte(t,{t0})':shortest=0[s2]")
+               f"{last}[cta]overlay={cx}:{cy}:enable='gte(t,{t0})':shortest=0[s2]")
         last = "[s2]"
+    if FULLBLEED:
+        inputs += ["-i", str(OUT / "corner_logo.png")]
+        fc += f";{last}[4:v]overlay=W-w-40:40[s3]"
+        last = "[s3]"
     fc += f";{last}null[o]"
     subprocess.run(["ffmpeg", "-y", "-loglevel", "error", *inputs, "-filter_complex", fc, "-map", "[o]", "-map", "2:a",
                     "-c:v", "libx264", "-preset", "veryfast", "-crf", "20", "-c:a", "copy", "-shortest", str(body)], check=True)
@@ -239,9 +274,12 @@ def main():
     subprocess.run(["ffmpeg", "-y", "-loglevel", "error", "-i", str(ASSETS / "intro.mp4"), "-i", str(body),
                     "-i", str(ASSETS / "outro.mp4"), "-filter_complex",
                     f"{iv};{ia};[1:v]setsar=1[b];[2:v]{sc(2)}[c];"
-                    "[a][ia][b][1:a][c][2:a]concat=n=3:v=1:a=1[v][au]",
-                    "-map", "[v]", "-map", "[au]", "-c:v", "libx264", "-crf", "20", "-c:a", "aac", str(final)], check=True)
+                    "[a][ia][b][1:a][c][2:a]concat=n=3:v=1:a=1[v][au]"
+                    + (";[au]volume=-2dB[limited]" if FULLBLEED else ""),
+                    "-map", "[v]", "-map", ("[limited]" if FULLBLEED else "[au]"), "-c:v", "libx264", "-crf", "20",
+                    "-c:a", "aac", str(final)], check=True)
     print("rendered", final)
 
 
-main()
+if __name__ == "__main__":
+    main()
