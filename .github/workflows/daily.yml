@@ -7,6 +7,10 @@ on:
         description: Duba batch 2 speech-only probe (one call; no render, Drive or YouTube)
         type: boolean
         default: false
+      duba_fullbleed:
+        description: Duba only, full-screen landscape review layout (Drive only, cached narration)
+        type: boolean
+        default: false
       vertical:
         description: vertical 9:16
         default: "true"
@@ -20,7 +24,7 @@ jobs:
   build:
     runs-on: ubuntu-latest
     timeout-minutes: 90
-    if: ${{ !inputs.duba_probe }}
+    if: ${{ !inputs.duba_probe && (!inputs.duba_fullbleed || (inputs.youtube == 'false' && inputs.vertical == 'false' && inputs.review_clip == 'false')) }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/checkout@v4
@@ -54,6 +58,7 @@ jobs:
         env:
           PYTHONPATH: .
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          TTS_MAX_REQUESTS: ${{ inputs.duba_fullbleed && '0' || '8' }}
       - uses: actions/cache/save@v4
         if: always()
         with:
@@ -70,6 +75,7 @@ jobs:
           } >> "$GITHUB_STEP_SUMMARY"
       - run: python render.py && ffmpeg -y -loglevel error -i out/final.mp4 -vf scale=-2:960 -crf 31 -preset veryfast out/preview.mp4
         env:
+          DUBA_FULLBLEED: ${{ inputs.duba_fullbleed && '1' || '0' }}
           VERTICAL: ${{ inputs.vertical == 'true' && '1' || '' }}
           PYTHONPATH: .
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
@@ -78,7 +84,8 @@ jobs:
           PYTHONPATH: .
           AUTO_PUBLISH: "false"
           REVIEW_SHARE_WITH: mgedatb@gmail.com
-          YT_UPLOAD: ${{ inputs.youtube == 'true' && 'true' || 'false' }}
+          REVIEW_SUFFIX: ${{ inputs.duba_fullbleed && '_fullscreen' || '' }}
+          YT_UPLOAD: ${{ !inputs.duba_fullbleed && inputs.youtube == 'true' && 'true' || 'false' }}
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           YT_CLIENT_ID: ${{ secrets.YT_CLIENT_ID }}
           YT_CLIENT_SECRET: ${{ secrets.YT_CLIENT_SECRET }}
